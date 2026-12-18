@@ -127,9 +127,16 @@ fun SettingsScreen(
                         onCheckedChange = { viewModel.setAutoResume(it) }
                     )
                     SettingsRowToggle(
+                        icon = Icons.Rounded.PlayCircle,
+                        title = "Auto-Play Next Video",
+                        subtitle = "Automatically play the next video in library",
+                        checked = state.autoPlayNext,
+                        onCheckedChange = { viewModel.setAutoPlayNext(it) }
+                    )
+                    SettingsRowToggle(
                         icon = Icons.Rounded.TouchApp,
                         title = "Gesture Controls",
-                        subtitle = "Swipe vertically for brightness & volume",
+                        subtitle = "Swipe for brightness, volume, and seek",
                         checked = state.gesturesEnabled,
                         onCheckedChange = { viewModel.setGesturesEnabled(it) }
                     )
@@ -148,6 +155,21 @@ fun SettingsScreen(
                         }
                     )
                     SettingsRowClickable(
+                        icon = Icons.Rounded.FastForward,
+                        title = "Swipe-to-Seek Interval",
+                        subtitle = "${state.swipeSeekSec} seconds",
+                        onClick = {
+                            val next = when (state.swipeSeekSec) {
+                                5 -> 10
+                                10 -> 15
+                                15 -> 30
+                                30 -> 60
+                                else -> 5
+                            }
+                            viewModel.setSwipeSeekSec(next)
+                        }
+                    )
+                    SettingsRowClickable(
                         icon = Icons.Rounded.Speed,
                         title = "Default Video Speed",
                         subtitle = "${state.defaultSpeed}x",
@@ -160,6 +182,40 @@ fun SettingsScreen(
                             }
                             viewModel.setDefaultSpeed(next)
                         }
+                    )
+                    SettingsRowClickable(
+                        icon = Icons.Rounded.PlayCircle,
+                        title = "Default Orientation",
+                        subtitle = state.defaultOrientation,
+                        onClick = {
+                            val next = when (state.defaultOrientation) {
+                                "AUTO" -> "LANDSCAPE"
+                                "LANDSCAPE" -> "PORTRAIT"
+                                else -> "AUTO"
+                            }
+                            viewModel.setDefaultOrientation(next)
+                        }
+                    )
+                    SettingsRowClickable(
+                        icon = Icons.Rounded.Info,
+                        title = "Subtitle Font Size",
+                        subtitle = "${state.subtitleFontSize.toInt()} sp",
+                        onClick = {
+                            val next = when (state.subtitleFontSize.toInt()) {
+                                14 -> 18f
+                                18 -> 22f
+                                22 -> 26f
+                                else -> 14f
+                            }
+                            viewModel.setSubtitleFontSize(next)
+                        }
+                    )
+                    SettingsRowToggle(
+                        icon = Icons.Rounded.PlayCircle,
+                        title = "Auto Picture-in-Picture",
+                        subtitle = "Enter PiP automatically when leaving video player",
+                        checked = state.pipAutoEnter,
+                        onCheckedChange = { viewModel.setPipAutoEnter(it) }
                     )
                 }
             }

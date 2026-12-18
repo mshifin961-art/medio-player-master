@@ -20,6 +20,7 @@ data class EqualizerUiState(
     val preset: EqualizerPreset = EqualizerPreset.FLAT,
     val skipSilence: Boolean = false,
     val pitch: Float = 1.0f,
+    val volume: Float = 1.0f,
     val crossfadeSeconds: Int = 0
 )
 
@@ -34,14 +35,16 @@ class EqualizerViewModel @Inject constructor(
         settingsDataStore.equalizerPreset,
         settingsDataStore.audioSkipSilence,
         settingsDataStore.audioPitch,
+        settingsDataStore.audioVolume,
         settingsDataStore.audioCrossfadeSeconds
-    ) { fx, preset, skipSilence, pitch, crossfade ->
+    ) { values ->
         EqualizerUiState(
-            effects = fx,
-            preset = preset,
-            skipSilence = skipSilence,
-            pitch = pitch,
-            crossfadeSeconds = crossfade
+            effects = values[0] as AudioEffectsState,
+            preset = values[1] as EqualizerPreset,
+            skipSilence = values[2] as Boolean,
+            pitch = values[3] as Float,
+            volume = values[4] as Float,
+            crossfadeSeconds = values[5] as Int
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EqualizerUiState())
 
@@ -101,6 +104,11 @@ class EqualizerViewModel @Inject constructor(
     fun setPitch(pitch: Float) {
         audioPlaybackManager.setPitch(pitch)
         viewModelScope.launch { settingsDataStore.setAudioPitch(pitch) }
+    }
+
+    fun setPlayerVolume(volume: Float) {
+        audioPlaybackManager.setPlayerVolume(volume)
+        viewModelScope.launch { settingsDataStore.setAudioVolume(volume) }
     }
 
     fun setCrossfadeSeconds(sec: Int) {

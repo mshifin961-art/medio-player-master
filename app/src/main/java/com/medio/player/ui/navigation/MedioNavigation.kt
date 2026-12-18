@@ -141,6 +141,7 @@ fun MedioAppContent(
                             isPlaying = isPlaying,
                             progressFraction = progress,
                             onClick = { navController.navigate(MedioScreen.NowPlaying.route) },
+                            onSkipPrevious = { mainViewModel.skipPrevious() },
                             onTogglePlayPause = { mainViewModel.togglePlayPause() },
                             onSkipNext = { mainViewModel.skipNext() }
                         )
@@ -363,6 +364,7 @@ fun MedioAppContent(
                         playlistId = id,
                         playlistName = name,
                         onBack = { navController.popBackStack() },
+                        onPlayVideo = { uri, title -> navController.navigate(MedioScreen.VideoPlayer.createRoute(uri, title)) },
                         onOpenNowPlaying = { navController.navigate(MedioScreen.NowPlaying.route) }
                     )
                 }

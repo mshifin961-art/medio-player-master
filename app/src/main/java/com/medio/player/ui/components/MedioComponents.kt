@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -106,6 +107,7 @@ fun MiniPlayerBar(
     isPlaying: Boolean,
     progressFraction: Float,
     onClick: () -> Unit,
+    onSkipPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
@@ -164,6 +166,14 @@ fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                IconButton(onClick = onSkipPrevious, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        tint = colors.textPrimary
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
@@ -177,8 +187,8 @@ fun MiniPlayerBar(
                         tint = colors.primaryAccent
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                IconButton(onClick = onSkipNext) {
+                Spacer(Modifier.width(2.dp))
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",

@@ -166,7 +166,8 @@ fun EqualizerScreen(
             item {
                 EffectSliderCard(
                     title = "Bass Boost",
-                    subtitle = "Enhance low-frequency punch",
+                    subtitle = if (fx.equalizerSupported && !fx.bassBoostSupported) "Not supported on this device" else "Enhance low-frequency punch",
+                    supported = !fx.equalizerSupported || fx.bassBoostSupported,
                     enabled = fx.bassBoostEnabled,
                     onToggle = { viewModel.setBassBoost(it, fx.bassBoostStrength) },
                     value = fx.bassBoostStrength.toFloat(),
@@ -179,7 +180,8 @@ fun EqualizerScreen(
             item {
                 EffectSliderCard(
                     title = "Spatial Virtualizer",
-                    subtitle = "Widen stereo soundstage",
+                    subtitle = if (fx.equalizerSupported && !fx.virtualizerSupported) "Not supported on this device" else "Widen stereo soundstage",
+                    supported = !fx.equalizerSupported || fx.virtualizerSupported,
                     enabled = fx.virtualizerEnabled,
                     onToggle = { viewModel.setVirtualizer(it, fx.virtualizerStrength) },
                     value = fx.virtualizerStrength.toFloat(),
@@ -192,7 +194,8 @@ fun EqualizerScreen(
             item {
                 EffectSliderCard(
                     title = "Loudness Enhancer",
-                    subtitle = "Volume normalization & boost",
+                    subtitle = if (fx.equalizerSupported && !fx.loudnessSupported) "Not supported on this device" else "Volume normalization & boost",
+                    supported = !fx.equalizerSupported || fx.loudnessSupported,
                     enabled = fx.loudnessEnabled,
                     onToggle = { viewModel.setLoudness(it, fx.loudnessGainMb) },
                     value = fx.loudnessGainMb.toFloat(),
@@ -229,6 +232,18 @@ fun EqualizerScreen(
                                 colors = SliderDefaults.colors(thumbColor = colors.primaryAccent, activeTrackColor = colors.primaryAccent)
                             )
                         }
+                        Column {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Player Volume", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                                Text("${(state.volume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = colors.primaryAccent)
+                            }
+                            Slider(
+                                value = state.volume,
+                                onValueChange = { viewModel.setPlayerVolume(it) },
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(thumbColor = colors.primaryAccent, activeTrackColor = colors.primaryAccent)
+                            )
+                        }
                     }
                 }
             }
@@ -240,6 +255,7 @@ fun EqualizerScreen(
 private fun EffectSliderCard(
     title: String,
     subtitle: String,
+    supported: Boolean = true,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     value: Float,
@@ -257,8 +273,9 @@ private fun EffectSliderCard(
                 }
                 Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = colors.primaryAccent, modifier = Modifier.padding(end = 10.dp))
                 Switch(
-                    checked = enabled,
+                    checked = enabled && supported,
                     onCheckedChange = onToggle,
+                    enabled = supported,
                     colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF001F24), checkedTrackColor = colors.primaryAccent)
                 )
             }
@@ -266,7 +283,7 @@ private fun EffectSliderCard(
                 value = value.coerceIn(range.start, range.endInclusive),
                 onValueChange = onValueChange,
                 valueRange = range,
-                enabled = enabled,
+                enabled = enabled && supported,
                 colors = SliderDefaults.colors(thumbColor = colors.primaryAccent, activeTrackColor = colors.primaryAccent)
             )
         }

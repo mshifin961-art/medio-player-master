@@ -1,10 +1,18 @@
 package com.medio.player.ui.screens.player
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,6 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +37,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -43,11 +55,17 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,12 +73,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.medio.player.core.utils.FormatUtils
+import com.medio.player.core.utils.LrcParser
+import com.medio.player.core.utils.LyricLine
 import com.medio.player.ui.components.EmptyStateView
 import com.medio.player.ui.components.MediaInfoSheet
 import com.medio.player.ui.theme.LocalMedioColors
@@ -87,6 +108,15 @@ fun NowPlayingScreen(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var manualLrcUri by remember { mutableStateOf<Uri?>(null) }
+
+    val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            manualLrcUri = uri
+            showLyrics = true
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -121,6 +151,13 @@ fun NowPlayingScreen(
                     )
                 }
             }
+            IconButton(onClick = { showLyrics = !showLyrics }) {
+                Icon(
+                    Icons.Rounded.Lyrics,
+                    contentDescription = "Lyrics",
+                    tint = if (showLyrics) colors.primaryAccent else colors.textPrimary
+                )
+            }
             IconButton(onClick = { showInfoSheet = true }) {
                 Icon(Icons.Rounded.Info, contentDescription = "Media Info", tint = colors.textPrimary)
             }
@@ -141,29 +178,119 @@ fun NowPlayingScreen(
 
         Spacer(Modifier.weight(0.5f))
 
-        // Artwork with subtle ambient glow
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(colors.surface),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = colors.primaryAccent,
-                modifier = Modifier.size(72.dp)
-            )
-            current.albumArtUri?.let { art ->
-                AsyncImage(
-                    model = art,
-                    contentDescription = current.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+        val context = LocalContext.current
+        val embeddedArtwork by produceState<Bitmap?>(initialValue = null, key1 = current.uriString) {
+            value = if (current.albumArtUri == null) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        MediaMetadataRetriever().use { retriever ->
+                            retriever.setDataSource(context, current.uri)
+                            retriever.embeddedPicture?.let { bytes ->
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }
+                        }
+                    }.getOrNull()
+                }
+            } else null
+        }
+
+        val lyrics by produceState<List<LyricLine>>(initialValue = emptyList(), key1 = current.uriString, key2 = manualLrcUri) {
+            value = withContext(Dispatchers.IO) {
+                manualLrcUri?.let { LrcParser.loadFromUri(context, it) }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: LrcParser.findSiblingLrc(current.uri)
+            }
+        }
+
+        // Artwork or Synchronized Lyrics
+        if (showLyrics) {
+            val activeIdx = LrcParser.findActiveLineIndex(lyrics, position)
+            val listState = rememberLazyListState()
+            LaunchedEffect(activeIdx) {
+                if (activeIdx >= 0) {
+                    runCatching { listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.surface)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (lyrics.isEmpty()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No Lyrics Found", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Tap to load an external .lrc file",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.primaryAccent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { lrcPicker.launch(arrayOf("*/*")) }
+                                .padding(8.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(lyrics) { idx, line ->
+                            val isActive = idx == activeIdx
+                            Text(
+                                text = line.text,
+                                style = if (isActive) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                                color = if (isActive) colors.primaryAccent else colors.textTertiary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (line.timestampMs >= 0L) viewModel.seekTo(line.timestampMs)
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Artwork with subtle ambient glow
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = colors.primaryAccent,
+                    modifier = Modifier.size(72.dp)
                 )
+                current.albumArtUri?.let { art ->
+                    AsyncImage(
+                        model = art,
+                        contentDescription = current.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } ?: embeddedArtwork?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = current.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
