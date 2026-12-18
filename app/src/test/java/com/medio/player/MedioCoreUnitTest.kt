@@ -1,0 +1,74 @@
+package com.medio.player
+
+import com.medio.player.core.model.EqualizerPreset
+import com.medio.player.core.model.MediaItem
+import com.medio.player.core.model.MediaType
+import com.medio.player.core.model.PlaybackHistory
+import com.medio.player.core.utils.FormatUtils
+import com.medio.player.player.AudioEffectsController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MedioCoreUnitTest {
+
+    @Test
+    fun formatDuration_formatsMinutesAndHoursCorrectly() {
+        assertEquals("0:00", FormatUtils.formatDuration(0L))
+        assertEquals("0:00", FormatUtils.formatDuration(-500L))
+        assertEquals("0:45", FormatUtils.formatDuration(45_000L))
+        assertEquals("3:05", FormatUtils.formatDuration(185_000L))
+        assertEquals("1:02:03", FormatUtils.formatDuration(3_723_000L))
+    }
+
+    @Test
+    fun formatFileSize_formatsBytesKbMbGbCorrectly() {
+        assertEquals("0 B", FormatUtils.formatFileSize(0L))
+        assertEquals("512.0 B", FormatUtils.formatFileSize(512L))
+        assertEquals("1.0 KB", FormatUtils.formatFileSize(1024L))
+        assertEquals("1.5 MB", FormatUtils.formatFileSize((1.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun mediaItem_resolutionLabel_detects4k1080p720p() {
+        val video4k = MediaItem(1L, "content://v/1", "4K", "4k.mp4", width = 3840, height = 2160, mediaType = MediaType.VIDEO)
+        val video1080 = MediaItem(2L, "content://v/2", "HD", "hd.mp4", width = 1920, height = 1080, mediaType = MediaType.VIDEO)
+        val video720 = MediaItem(3L, "content://v/3", "720", "720.mp4", width = 1280, height = 720, mediaType = MediaType.VIDEO)
+        val unknown = MediaItem(4L, "content://a/1", "Song", "song.mp3", mediaType = MediaType.AUDIO)
+
+        assertEquals("4K", video4k.resolutionLabel)
+        assertEquals("1080p", video1080.resolutionLabel)
+        assertEquals("720p", video720.resolutionLabel)
+        assertNull(unknown.resolutionLabel)
+    }
+
+    @Test
+    fun playbackHistory_progressFraction_isClamped() {
+        val normal = PlaybackHistory("u1", "T1", null, MediaType.VIDEO, 50_000L, 100_000L)
+        val over = PlaybackHistory("u2", "T2", null, MediaType.VIDEO, 150_000L, 100_000L)
+        val zero = PlaybackHistory("u3", "T3", null, MediaType.VIDEO, 10_000L, 0L)
+
+        assertEquals(0.5f, normal.progressFraction, 0.001f)
+        assertEquals(1.0f, over.progressFraction, 0.001f)
+        assertEquals(0.0f, zero.progressFraction, 0.001f)
+    }
+
+    @Test
+    fun audioEffectsController_handlesUnattachedStateSafely() {
+        val controller = AudioEffectsController()
+        controller.setEqualizerEnabled(true)
+        controller.setAllBandLevelsDb(EqualizerPreset.ROCK.bandOffsetsDb)
+        controller.setBassBoost(true, 1500)
+        controller.setVirtualizer(true, -50)
+        controller.setLoudness(true, 800)
+
+        val state = controller.state.value
+        assertFalse(state.equalizerSupported)
+        assertTrue(state.equalizerEnabled)
+        assertEquals(1000, state.bassBoostStrength)
+        assertEquals(0, state.virtualizerStrength)
+        assertEquals(800, state.loudnessGainMb)
+    }
+}
