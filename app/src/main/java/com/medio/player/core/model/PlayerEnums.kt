@@ -49,6 +49,16 @@ data class SubtitleTrackInfo(
     val isSelected: Boolean
 )
 
+data class VideoTrackInfo(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val bitrate: Int,
+    val isSelected: Boolean
+)
+
 enum class EqualizerPreset(val label: String, val bandOffsetsDb: List<Int>) {
     FLAT("Flat", listOf(0, 0, 0, 0, 0)),
     BASS_BOOST("Bass Boost", listOf(6, 4, 0, 1, 2)),
