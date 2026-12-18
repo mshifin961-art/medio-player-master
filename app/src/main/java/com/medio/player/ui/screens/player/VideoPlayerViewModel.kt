@@ -1,7 +1,12 @@
 package com.medio.player.ui.screens.player
 
 import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -31,6 +36,7 @@ import com.medio.player.data.local.datastore.SettingsDataStore
 import com.medio.player.domain.repository.MediaRepository
 import com.medio.player.domain.repository.PlaybackHistoryRepository
 import com.medio.player.player.MedioRenderersFactory
+import com.medio.player.player.PlaybackInterruptionHandler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
@@ -103,9 +109,39 @@ class VideoPlayerViewModel @Inject constructor(
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build(),
-            true
+            false
         )
         .build()
+
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val interruptionHandler = PlaybackInterruptionHandler()
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            interruptionHandler.onAudioFocusChanged(
+                focusChange = focusChange,
+                isCurrentlyPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady,
+                onPause = {
+                    exoPlayer.pause()
+                    saveHistory()
+                }
+            )
+        }
+    }
+    private val audioFocusRequest: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
+            )
+            .setWillPauseWhenDucked(false)
+            .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+            .build()
+    } else {
+        null
+    }
 
     private var currentUriString: String = ""
     private var currentTitle: String = "Video"
@@ -193,7 +229,7 @@ class VideoPlayerViewModel @Inject constructor(
                             currentUriString = cachedUri.toString()
                             exoPlayer.setMediaItem(Media3Item.fromUri(cachedUri))
                             exoPlayer.prepare()
-                            exoPlayer.play()
+                            playWithAudioFocus()
                         } catch (e: Exception) {
                             _uiState.update {
                                 it.copy(
@@ -248,7 +284,7 @@ class VideoPlayerViewModel @Inject constructor(
             val startPos = if (autoResume) historyRepository.getLastPosition(uriString) else 0L
             exoPlayer.setMediaItem(Media3Item.fromUri(parsedUri), startPos)
             exoPlayer.prepare()
-            exoPlayer.play()
+            playWithAudioFocus()
 
             val allVideos = runCatching { mediaRepository.videos.first() }.getOrDefault(emptyList())
             videoQueue = if (playlistUris.isNotEmpty()) {
@@ -346,7 +382,7 @@ class VideoPlayerViewModel @Inject constructor(
 
         exoPlayer.setMediaItem(updatedItem, currentPos)
         exoPlayer.prepare()
-        exoPlayer.play()
+        playWithAudioFocus()
     }
 
     private fun extractTracks(tracks: Tracks) {
@@ -441,8 +477,42 @@ class VideoPlayerViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+        if (exoPlayer.isPlaying) {
+            interruptionHandler.onManualPause()
+            exoPlayer.pause()
+        } else {
+            playWithAudioFocus()
+        }
         scheduleControlsHide()
+    }
+
+    private fun playWithAudioFocus() {
+        if (interruptionHandler.onPlayRequested { requestAudioFocus() }) {
+            exoPlayer.play()
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+            audioManager.requestAudioFocus(audioFocusRequest)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                audioFocusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonAudioFocus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+            audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(audioFocusListener)
+        }
     }
 
     fun seekTo(posMs: Long) {
@@ -604,6 +674,7 @@ class VideoPlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         saveHistory()
+        interruptionHandler.onRelease { abandonAudioFocus() }
         exoPlayer.release()
         super.onCleared()
     }

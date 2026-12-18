@@ -1,5 +1,6 @@
 package com.medio.player
 
+import android.media.AudioManager
 import com.medio.player.core.model.EqualizerPreset
 import com.medio.player.core.model.MediaItem
 import com.medio.player.core.model.MediaType
@@ -8,6 +9,7 @@ import com.medio.player.core.utils.FormatUtils
 import com.medio.player.core.utils.LrcParser
 import com.medio.player.core.utils.SubtitleSyncUtils
 import com.medio.player.player.AudioEffectsController
+import com.medio.player.player.PlaybackInterruptionHandler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -107,5 +109,43 @@ class MedioCoreUnitTest {
         val vtt = "00:00:10.000 --> 00:00:12.500\nVTT cue"
         val shiftedVtt = SubtitleSyncUtils.shiftSubtitleText(vtt, -500L, isVtt = true)
         assertTrue(shiftedVtt.contains("00:00:09.500 --> 00:00:12.000"))
+    }
+
+    @Test
+    fun playbackInterruptionHandler_pausesOnCallAndDoesNotAutoResume() {
+        val handler = PlaybackInterruptionHandler()
+        var pauseCount = 0
+        var focusAbandoned = false
+
+        assertTrue(handler.onPlayRequested { true })
+        assertTrue(handler.hasAudioFocus)
+
+        // Incoming call triggers transient audio focus loss
+        handler.onAudioFocusChanged(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, isCurrentlyPlaying = true) {
+            pauseCount++
+        }
+        assertEquals(1, pauseCount)
+        assertTrue(handler.pausedByInterruption)
+
+        // Repeated loss during call transition must not pause again
+        handler.onAudioFocusChanged(AudioManager.AUDIOFOCUS_LOSS, isCurrentlyPlaying = false) {
+            pauseCount++
+        }
+        assertEquals(1, pauseCount)
+
+        // Call ends: AUDIOFOCUS_GAIN restores focus availability without auto-resuming
+        handler.onAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN, isCurrentlyPlaying = false) {
+            pauseCount++
+        }
+        assertEquals(1, pauseCount)
+        assertFalse(handler.pausedByInterruption)
+        assertTrue(handler.hasAudioFocus)
+
+        // Manual Play works after call ends
+        assertTrue(handler.onPlayRequested { true })
+
+        handler.onRelease { focusAbandoned = true }
+        assertTrue(focusAbandoned)
+        assertFalse(handler.hasAudioFocus)
     }
 }

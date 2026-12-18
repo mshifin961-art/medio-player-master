@@ -88,6 +88,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,6 +120,7 @@ fun VideoPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val view = LocalView.current
     val colors = LocalMedioColors.current
     val state by viewModel.uiState.collectAsState()
 
@@ -161,8 +169,36 @@ fun VideoPlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(activity, view) {
+        val window = activity?.window
+        val insetsController = if (window != null) WindowCompat.getInsetsController(window, view) else null
+        val previousBehavior = insetsController?.systemBarsBehavior
+
+        fun enterImmersiveMode() {
+            insetsController?.apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+
+        enterImmersiveMode()
+
+        val lifecycleOwner = activity as? LifecycleOwner
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                enterImmersiveMode()
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(lifecycleObserver)
+
         onDispose {
+            lifecycleOwner?.lifecycle?.removeObserver(lifecycleObserver)
+            insetsController?.apply {
+                show(WindowInsetsCompat.Type.systemBars())
+                if (previousBehavior != null) {
+                    systemBarsBehavior = previousBehavior
+                }
+            }
             viewModel.saveHistory()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
