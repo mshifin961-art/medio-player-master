@@ -132,9 +132,9 @@ fun VideoPlayerScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
 
-    var zoomResetState by remember { mutableStateOf(ZoomResetState()) }
-    val zoomScale = zoomResetState.zoomScale
+    var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var zoomResetState by remember { mutableStateOf(ZoomResetState()) }
     var swipeSeekAccum by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(zoomResetState.isResetButtonVisible, zoomResetState.interactionVersion) {
@@ -261,12 +261,13 @@ fun VideoPlayerScreen(
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 if (pointerCount >= 2 && zoomChange != 1f) {
-                                    val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                    if (nextScale <= 1.02f) {
-                                        zoomResetState = zoomResetState.onReset()
+                                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                    if (zoomScale <= 1.02f) {
+                                        zoomScale = 1f
                                         panOffset = Offset.Zero
+                                        zoomResetState = zoomResetState.onZoomReturnedToOneX()
                                     } else {
-                                        zoomResetState = zoomResetState.onZoomOrPan(nextScale)
+                                        zoomResetState = zoomResetState.onZoomInteraction(zoomScale)
                                     }
                                     event.changes.forEach { it.consume() }
                                 } else if (zoomScale > 1.02f && panChange != Offset.Zero) {
@@ -276,7 +277,7 @@ fun VideoPlayerScreen(
                                         x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
                                         y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
                                     )
-                                    zoomResetState = zoomResetState.onZoomOrPan(zoomScale)
+                                    zoomResetState = zoomResetState.onZoomInteraction(zoomScale)
                                     event.changes.forEach { it.consume() }
                                 }
                             }
@@ -289,8 +290,9 @@ fun VideoPlayerScreen(
                         onDoubleTap = { offset ->
                             if (state.isLocked) return@detectTapGestures
                             if (zoomScale > 1.05f) {
-                                zoomResetState = zoomResetState.onReset()
+                                zoomScale = 1f
                                 panOffset = Offset.Zero
+                                zoomResetState = zoomResetState.onZoomReturnedToOneX()
                             } else if (state.gesturesEnabled) {
                                 val isRight = offset.x > size.width / 2f
                                 val delta = state.doubleTapSeekSec * 1000L * if (isRight) 1 else -1
@@ -371,8 +373,9 @@ fun VideoPlayerScreen(
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.72f))
                     .clickable {
-                        zoomResetState = zoomResetState.onReset()
+                        zoomScale = 1f
                         panOffset = Offset.Zero
+                        zoomResetState = zoomResetState.onZoomReturnedToOneX()
                     }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically

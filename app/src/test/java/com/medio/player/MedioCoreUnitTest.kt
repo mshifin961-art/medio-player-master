@@ -154,35 +154,37 @@ class MedioCoreUnitTest {
 
     @Test
     fun zoomResetState_handlesVisibilityAutoHideReappearAndReset() {
-        var state = ZoomResetState()
-        assertFalse(state.isResetButtonVisible)
-        assertEquals(1f, state.zoomScale, 0.001f)
+        var zoomScale = 1f
+        var resetState = ZoomResetState()
+        assertFalse(resetState.isResetButtonVisible)
 
         // Zooming above 1x shows Reset button and increments interactionVersion
-        state = state.onZoomOrPan(2.0f)
-        assertTrue(state.isResetButtonVisible)
-        assertEquals(2.0f, state.zoomScale, 0.001f)
-        val firstVersion = state.interactionVersion
+        zoomScale = 2.0f
+        resetState = resetState.onZoomInteraction(zoomScale)
+        assertTrue(resetState.isResetButtonVisible)
+        val firstVersion = resetState.interactionVersion
 
-        // Auto-hide timeout hides button while preserving zoom scale
-        state = state.onAutoHideTimeout()
-        assertFalse(state.isResetButtonVisible)
-        assertEquals(2.0f, state.zoomScale, 0.001f)
+        // Auto-hide timeout hides button while zoomScale stays at 2.0f
+        resetState = resetState.onAutoHideTimeout()
+        assertFalse(resetState.isResetButtonVisible)
+        assertEquals(2.0f, zoomScale, 0.001f)
 
         // Zooming again makes Reset button reappear and resets timer version
-        state = state.onZoomOrPan(2.5f)
-        assertTrue(state.isResetButtonVisible)
-        assertTrue(state.interactionVersion > firstVersion)
+        zoomScale = 2.5f
+        resetState = resetState.onZoomInteraction(zoomScale)
+        assertTrue(resetState.isResetButtonVisible)
+        assertTrue(resetState.interactionVersion > firstVersion)
 
         // Returning to 1x hides Reset button immediately
-        val atOneX = state.onZoomOrPan(1.0f)
-        assertFalse(atOneX.isResetButtonVisible)
-        assertEquals(1.0f, atOneX.zoomScale, 0.001f)
+        zoomScale = 1.0f
+        resetState = resetState.onZoomInteraction(zoomScale)
+        assertFalse(resetState.isResetButtonVisible)
 
-        // Reset button click resets scale to 1f and hides button
-        val afterReset = state.onReset()
-        assertFalse(afterReset.isResetButtonVisible)
-        assertEquals(1.0f, afterReset.zoomScale, 0.001f)
+        // Explicit reset hides button
+        resetState = resetState.onZoomInteraction(3.0f)
+        assertTrue(resetState.isResetButtonVisible)
+        resetState = resetState.onZoomReturnedToOneX()
+        assertFalse(resetState.isResetButtonVisible)
     }
 
     @Test
