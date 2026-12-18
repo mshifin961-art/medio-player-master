@@ -19,9 +19,14 @@ data class SettingsUiState(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentColor: AccentColorOption = AccentColorOption.CYAN,
     val autoResume: Boolean = true,
+    val autoPlayNext: Boolean = true,
     val gesturesEnabled: Boolean = true,
     val doubleTapSeekSec: Int = 10,
+    val swipeSeekSec: Int = 15,
     val defaultSpeed: Float = 1.0f,
+    val defaultOrientation: String = "AUTO",
+    val subtitleFontSize: Float = 18f,
+    val pipAutoEnter: Boolean = true,
     val showHiddenFolders: Boolean = false
 )
 
@@ -36,28 +41,43 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.themeMode,
         settingsDataStore.accentColor,
         settingsDataStore.autoResume,
+        settingsDataStore.autoPlayNext,
         settingsDataStore.gesturesEnabled,
         settingsDataStore.doubleTapSeekSeconds,
+        settingsDataStore.swipeSeekSeconds,
         settingsDataStore.defaultSpeed,
+        settingsDataStore.defaultOrientation,
+        settingsDataStore.subtitleFontSize,
+        settingsDataStore.pipAutoEnter,
         settingsDataStore.showHiddenFolders
     ) { values ->
         SettingsUiState(
             themeMode = values[0] as ThemeMode,
             accentColor = values[1] as AccentColorOption,
             autoResume = values[2] as Boolean,
-            gesturesEnabled = values[3] as Boolean,
-            doubleTapSeekSec = values[4] as Int,
-            defaultSpeed = values[5] as Float,
-            showHiddenFolders = values[6] as Boolean
+            autoPlayNext = values[3] as Boolean,
+            gesturesEnabled = values[4] as Boolean,
+            doubleTapSeekSec = values[5] as Int,
+            swipeSeekSec = values[6] as Int,
+            defaultSpeed = values[7] as Float,
+            defaultOrientation = values[8] as String,
+            subtitleFontSize = values[9] as Float,
+            pipAutoEnter = values[10] as Boolean,
+            showHiddenFolders = values[11] as Boolean
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
     fun setThemeMode(mode: ThemeMode) { viewModelScope.launch { settingsDataStore.setThemeMode(mode) } }
     fun setAccentColor(color: AccentColorOption) { viewModelScope.launch { settingsDataStore.setAccentColor(color) } }
     fun setAutoResume(enabled: Boolean) { viewModelScope.launch { settingsDataStore.setAutoResume(enabled) } }
+    fun setAutoPlayNext(enabled: Boolean) { viewModelScope.launch { settingsDataStore.setAutoPlayNext(enabled) } }
     fun setGesturesEnabled(enabled: Boolean) { viewModelScope.launch { settingsDataStore.setGesturesEnabled(enabled) } }
     fun setDoubleTapSeekSec(sec: Int) { viewModelScope.launch { settingsDataStore.setDoubleTapSeekSeconds(sec) } }
+    fun setSwipeSeekSec(sec: Int) { viewModelScope.launch { settingsDataStore.setSwipeSeekSeconds(sec) } }
     fun setDefaultSpeed(speed: Float) { viewModelScope.launch { settingsDataStore.setDefaultSpeed(speed) } }
+    fun setDefaultOrientation(orientation: String) { viewModelScope.launch { settingsDataStore.setDefaultOrientation(orientation) } }
+    fun setSubtitleFontSize(size: Float) { viewModelScope.launch { settingsDataStore.setSubtitleFontSize(size) } }
+    fun setPipAutoEnter(enabled: Boolean) { viewModelScope.launch { settingsDataStore.setPipAutoEnter(enabled) } }
     fun setShowHiddenFolders(show: Boolean) {
         viewModelScope.launch {
             settingsDataStore.setShowHiddenFolders(show)

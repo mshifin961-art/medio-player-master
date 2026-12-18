@@ -10,12 +10,15 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.medio.player.core.model.MediaItem
 import com.medio.player.core.model.MediaSourceType
 import com.medio.player.core.model.MediaType
+import com.medio.player.data.local.datastore.SettingsDataStore
+import com.medio.player.domain.repository.MediaRepository
 import com.medio.player.domain.repository.PlaybackHistoryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -34,7 +38,9 @@ import javax.inject.Singleton
 @Singleton
 class AudioPlaybackManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val historyRepository: PlaybackHistoryRepository
+    private val historyRepository: PlaybackHistoryRepository,
+    private val settingsDataStore: SettingsDataStore,
+    private val mediaRepository: MediaRepository
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -77,11 +83,41 @@ class AudioPlaybackManager @Inject constructor(
 
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var tickCounter = 0
 
     private data class PendingPlayback(val item: MediaItem, val queue: List<MediaItem>)
 
     init {
+        hydrateSettingsAndEffects()
         connectToMediaService()
+    }
+
+    private fun hydrateSettingsAndEffects() {
+        scope.launch {
+            desiredSkipSilence = settingsDataStore.audioSkipSilence.first()
+            desiredPitch = settingsDataStore.audioPitch.first()
+            desiredSpeed = settingsDataStore.audioSpeed.first()
+            desiredVolume = settingsDataStore.audioVolume.first()
+            _playbackSpeed.value = desiredSpeed
+
+            val eqEnabled = settingsDataStore.equalizerEnabled.first()
+            val eqBands = settingsDataStore.equalizerBandLevelsDb.first()
+            val bassEnabled = settingsDataStore.bassBoostEnabled.first()
+            val bassStrength = settingsDataStore.bassBoostStrength.first()
+            val virtEnabled = settingsDataStore.virtualizerEnabled.first()
+            val virtStrength = settingsDataStore.virtualizerStrength.first()
+            val loudEnabled = settingsDataStore.loudnessEnabled.first()
+            val loudGain = settingsDataStore.loudnessGainMb.first()
+
+            AudioEffectsRegistry.controller.apply {
+                if (eqBands.isNotEmpty()) setAllBandLevelsDb(eqBands)
+                setEqualizerEnabled(eqEnabled)
+                setBassBoost(bassEnabled, bassStrength)
+                setVirtualizer(virtEnabled, virtStrength)
+                setLoudness(loudEnabled, loudGain)
+            }
+            applyPendingAudioSettings()
+        }
     }
 
     private fun connectToMediaService() {
@@ -95,6 +131,15 @@ class AudioPlaybackManager @Inject constructor(
                 _isShuffle.value = controller.shuffleModeEnabled
                 _repeatMode.value = controller.repeatMode
                 _isPlaying.value = controller.isPlaying
+
+                if (controller.mediaItemCount > 0) {
+                    syncStateFromController(controller)
+                    if (controller.isPlaying) {
+                        startProgressUpdates()
+                    }
+                } else if (pendingPlayback == null) {
+                    restoreLastSessionIfNeeded(controller)
+                }
 
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -114,16 +159,22 @@ class AudioPlaybackManager @Inject constructor(
                         }
                     }
 
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                        if (controller.mediaItemCount > 0 && _queue.value.size != controller.mediaItemCount) {
+                            syncStateFromController(controller)
+                        }
+                    }
+
                     override fun onMediaItemTransition(mediaItem: Media3Item?, reason: Int) {
-                        val uri = mediaItem?.localConfiguration?.uri?.toString() ?: return
-                        val matched = _queue.value.firstOrNull { it.uriString == uri }
-                        if (matched != null) {
+                        val uri = mediaItem?.localConfiguration?.uri?.toString()
+                        if (uri != null) {
+                            val matched = _queue.value.firstOrNull { it.uriString == uri }
+                                ?: mediaItem.toDomainItem()
                             _currentTrack.value = matched
-                            scope.launch {
-                                historyRepository.saveProgress(matched, 0L, matched.duration)
-                            }
+                            persistCurrentTrackProgress()
                         }
                         _duration.value = controller.duration.coerceAtLeast(0L)
+                        _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
                     }
 
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -148,6 +199,62 @@ class AudioPlaybackManager @Inject constructor(
                 _playerError.value = e.localizedMessage
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun syncStateFromController(controller: MediaController) {
+        val items = (0 until controller.mediaItemCount).map { idx ->
+            val m3 = controller.getMediaItemAt(idx)
+            val uri = m3.localConfiguration?.uri?.toString().orEmpty()
+            _queue.value.firstOrNull { it.uriString == uri } ?: m3.toDomainItem()
+        }
+        _queue.value = items
+        val currentIdx = controller.currentMediaItemIndex
+        if (currentIdx in items.indices) {
+            _currentTrack.value = items[currentIdx]
+        }
+        _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+        _duration.value = controller.duration.coerceAtLeast(0L)
+    }
+
+    private fun restoreLastSessionIfNeeded(controller: MediaController) {
+        scope.launch {
+            val lastUri = settingsDataStore.lastAudioUri.first() ?: return@launch
+            val lastQueueUris = settingsDataStore.lastAudioQueue.first()
+            val lastPos = settingsDataStore.lastAudioPositionMs.first()
+            val allAudio = mediaRepository.audioTracks.first()
+            if (allAudio.isEmpty()) return@launch
+
+            val byUri = allAudio.associateBy { it.uriString }
+            val restoredQueue = lastQueueUris.mapNotNull { byUri[it] }
+            val targetItem = byUri[lastUri] ?: restoredQueue.firstOrNull() ?: return@launch
+            val finalQueue = if (restoredQueue.isNotEmpty()) restoredQueue else listOf(targetItem)
+
+            _queue.value = finalQueue
+            _currentTrack.value = targetItem
+            _currentPosition.value = lastPos
+            _duration.value = targetItem.duration
+
+            val media3Items = finalQueue.map { it.toMedia3Item() }
+            val startIndex = finalQueue.indexOfFirst { it.uriString == targetItem.uriString }.coerceAtLeast(0)
+            controller.setMediaItems(media3Items, startIndex, lastPos)
+            controller.prepare()
+            controller.pause()
+        }
+    }
+
+    private fun Media3Item.toDomainItem(): MediaItem {
+        val uriStr = localConfiguration?.uri?.toString().orEmpty()
+        val meta = mediaMetadata
+        return MediaItem(
+            id = uriStr.hashCode().toLong(),
+            uriString = uriStr,
+            title = meta.title?.toString() ?: "Audio Track",
+            displayName = meta.title?.toString() ?: "Audio Track",
+            artist = meta.artist?.toString(),
+            album = meta.albumTitle?.toString(),
+            mediaType = MediaType.AUDIO,
+            sourceType = MediaSourceType.LOCAL
+        )
     }
 
     private fun applyPendingAudioSettings() {
@@ -191,7 +298,6 @@ class AudioPlaybackManager @Inject constructor(
         _currentTrack.value = item
         _queue.value = newQueue
 
-        // Non-blocking metadata construction: uses MediaStore albumArtUri instead of synchronous MediaMetadataRetriever
         val media3Items = newQueue.map { queueItem -> queueItem.toMedia3Item() }
         val startIndex = newQueue.indexOfFirst { it.uriString == item.uriString }.coerceAtLeast(0)
         controller.setMediaItems(media3Items, startIndex, 0L)
@@ -200,6 +306,7 @@ class AudioPlaybackManager @Inject constructor(
 
         scope.launch {
             historyRepository.saveProgress(item, 0L, item.duration)
+            settingsDataStore.saveLastAudioSession(item.uriString, newQueue.map { it.uriString }, 0L)
         }
     }
 
@@ -262,6 +369,9 @@ class AudioPlaybackManager @Inject constructor(
         _queue.value = emptyList()
         _currentTrack.value = null
         _isPlaying.value = false
+        scope.launch {
+            settingsDataStore.saveLastAudioSession(null, emptyList(), 0L)
+        }
     }
 
     fun togglePlayPause() {
@@ -331,6 +441,9 @@ class AudioPlaybackManager @Inject constructor(
         mediaController?.let { controller ->
             controller.playbackParameters = PlaybackParameters(desiredSpeed, controller.playbackParameters.pitch)
         }
+        scope.launch {
+            settingsDataStore.setAudioSpeed(desiredSpeed)
+        }
     }
 
     fun setPlayerVolume(volume: Float) {
@@ -375,18 +488,25 @@ class AudioPlaybackManager @Inject constructor(
         val track = _currentTrack.value ?: return
         val pos = _currentPosition.value
         val dur = _duration.value.coerceAtLeast(track.duration)
+        val queueUris = _queue.value.map { it.uriString }
         scope.launch {
             historyRepository.saveProgress(track, pos, dur)
+            settingsDataStore.saveLastAudioSession(track.uriString, queueUris, pos)
         }
     }
 
     private fun startProgressUpdates() {
         progressJob?.cancel()
+        tickCounter = 0
         progressJob = scope.launch {
             while (isActive) {
                 mediaController?.let { controller ->
                     _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
                     _duration.value = controller.duration.coerceAtLeast(0L)
+                }
+                tickCounter++
+                if (tickCounter % 15 == 0) {
+                    persistCurrentTrackProgress()
                 }
                 delay(400L)
             }

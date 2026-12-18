@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.medio.player.core.model.AccentColorOption
@@ -31,10 +32,17 @@ class SettingsDataStore @Inject constructor(
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val DOUBLE_TAP_SEEK_SEC = intPreferencesKey("double_tap_seek_sec")
+        val SWIPE_SEEK_SEC = intPreferencesKey("swipe_seek_sec")
         val GESTURES_ENABLED = booleanPreferencesKey("gestures_enabled")
         val DEFAULT_ORIENTATION = stringPreferencesKey("default_orientation")
         val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
         val PIP_AUTO_ENTER = booleanPreferencesKey("pip_auto_enter")
+        val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+
+        // Audio Session Restoration
+        val LAST_AUDIO_URI = stringPreferencesKey("last_audio_uri")
+        val LAST_AUDIO_QUEUE = stringPreferencesKey("last_audio_queue")
+        val LAST_AUDIO_POSITION_MS = longPreferencesKey("last_audio_position_ms")
 
         // Audio & Effects
         val AUDIO_SKIP_SILENCE = booleanPreferencesKey("audio_skip_silence")
@@ -65,10 +73,19 @@ class SettingsDataStore @Inject constructor(
     val autoResume: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_RESUME] ?: true }
     val defaultSpeed: Flow<Float> = context.dataStore.data.map { it[Keys.DEFAULT_SPEED] ?: 1.0f }
     val doubleTapSeekSeconds: Flow<Int> = context.dataStore.data.map { it[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10 }
+    val swipeSeekSeconds: Flow<Int> = context.dataStore.data.map { it[Keys.SWIPE_SEEK_SEC] ?: 15 }
     val gesturesEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.GESTURES_ENABLED] ?: true }
     val defaultOrientation: Flow<String> = context.dataStore.data.map { it[Keys.DEFAULT_ORIENTATION] ?: "AUTO" }
     val subtitleFontSize: Flow<Float> = context.dataStore.data.map { it[Keys.SUBTITLE_FONT_SIZE] ?: 18f }
     val pipAutoEnter: Flow<Boolean> = context.dataStore.data.map { it[Keys.PIP_AUTO_ENTER] ?: true }
+    val autoPlayNext: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_PLAY_NEXT] ?: true }
+
+    val lastAudioUri: Flow<String?> = context.dataStore.data.map { it[Keys.LAST_AUDIO_URI] }
+    val lastAudioQueue: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.LAST_AUDIO_QUEUE]
+        if (raw.isNullOrBlank()) emptyList() else raw.split("\u001F").filter { it.isNotBlank() }
+    }
+    val lastAudioPositionMs: Flow<Long> = context.dataStore.data.map { it[Keys.LAST_AUDIO_POSITION_MS] ?: 0L }
 
     val audioSkipSilence: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUDIO_SKIP_SILENCE] ?: false }
     val audioGapless: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUDIO_GAPLESS] ?: true }
@@ -99,10 +116,18 @@ class SettingsDataStore @Inject constructor(
     suspend fun setAutoResume(enabled: Boolean) = context.dataStore.edit { it[Keys.AUTO_RESUME] = enabled }
     suspend fun setDefaultSpeed(speed: Float) = context.dataStore.edit { it[Keys.DEFAULT_SPEED] = speed }
     suspend fun setDoubleTapSeekSeconds(sec: Int) = context.dataStore.edit { it[Keys.DOUBLE_TAP_SEEK_SEC] = sec }
+    suspend fun setSwipeSeekSeconds(sec: Int) = context.dataStore.edit { it[Keys.SWIPE_SEEK_SEC] = sec }
     suspend fun setGesturesEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.GESTURES_ENABLED] = enabled }
     suspend fun setDefaultOrientation(orientation: String) = context.dataStore.edit { it[Keys.DEFAULT_ORIENTATION] = orientation }
     suspend fun setSubtitleFontSize(size: Float) = context.dataStore.edit { it[Keys.SUBTITLE_FONT_SIZE] = size }
     suspend fun setPipAutoEnter(enabled: Boolean) = context.dataStore.edit { it[Keys.PIP_AUTO_ENTER] = enabled }
+    suspend fun setAutoPlayNext(enabled: Boolean) = context.dataStore.edit { it[Keys.AUTO_PLAY_NEXT] = enabled }
+
+    suspend fun saveLastAudioSession(uri: String?, queueUris: List<String>, positionMs: Long) = context.dataStore.edit {
+        if (uri == null) it.remove(Keys.LAST_AUDIO_URI) else it[Keys.LAST_AUDIO_URI] = uri
+        it[Keys.LAST_AUDIO_QUEUE] = queueUris.joinToString("\u001F")
+        it[Keys.LAST_AUDIO_POSITION_MS] = positionMs.coerceAtLeast(0L)
+    }
 
     suspend fun setAudioSkipSilence(enabled: Boolean) = context.dataStore.edit { it[Keys.AUDIO_SKIP_SILENCE] = enabled }
     suspend fun setAudioGapless(enabled: Boolean) = context.dataStore.edit { it[Keys.AUDIO_GAPLESS] = enabled }
