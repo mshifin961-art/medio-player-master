@@ -35,6 +35,8 @@ import com.medio.player.core.utils.UriHelper
 import com.medio.player.data.local.datastore.SettingsDataStore
 import com.medio.player.domain.repository.MediaRepository
 import com.medio.player.domain.repository.PlaybackHistoryRepository
+import com.medio.player.player.AudioEnhancementDetector
+import com.medio.player.player.AudioEnhancementStatus
 import com.medio.player.player.MedioRenderersFactory
 import com.medio.player.player.PlaybackInterruptionHandler
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -81,7 +83,9 @@ data class VideoPlayerUiState(
     val sleepTimerRemainingSec: Int? = null,
     val audioTracks: List<AudioTrackInfo> = emptyList(),
     val subtitleTracks: List<SubtitleTrackInfo> = emptyList(),
-    val videoTracks: List<VideoTrackInfo> = emptyList()
+    val videoTracks: List<VideoTrackInfo> = emptyList(),
+    val audioSessionId: Int = 0,
+    val audioEnhancementStatus: AudioEnhancementStatus = AudioEnhancementStatus.SYSTEM_MANAGED
 )
 
 @HiltViewModel
@@ -167,6 +171,7 @@ class VideoPlayerViewModel @Inject constructor(
             val orientation = settingsDataStore.defaultOrientation.first()
             val subSize = settingsDataStore.subtitleFontSize.first()
             val pipAuto = settingsDataStore.pipAutoEnter.first()
+            val enhancementStatus = AudioEnhancementDetector.detect(context)
             preBoostSpeed = defaultSpeed
             _uiState.update {
                 it.copy(
@@ -176,7 +181,8 @@ class VideoPlayerViewModel @Inject constructor(
                     playbackSpeed = defaultSpeed,
                     defaultOrientation = orientation,
                     subtitleFontSize = subSize,
-                    pipAutoEnter = pipAuto
+                    pipAutoEnter = pipAuto,
+                    audioEnhancementStatus = enhancementStatus
                 )
             }
             exoPlayer.playbackParameters = PlaybackParameters(defaultSpeed)
@@ -216,6 +222,10 @@ class VideoPlayerViewModel @Inject constructor(
 
             override fun onTracksChanged(tracks: Tracks) {
                 extractTracks(tracks)
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                _uiState.update { it.copy(audioSessionId = audioSessionId) }
             }
 
             override fun onPlayerError(error: PlaybackException) {

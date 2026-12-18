@@ -108,6 +108,7 @@ import com.medio.player.core.utils.FormatUtils
 import com.medio.player.ui.components.ErrorStateView
 import com.medio.player.ui.components.MediaInfoSheet
 import com.medio.player.ui.theme.LocalMedioColors
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
@@ -131,9 +132,17 @@ fun VideoPlayerScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
 
-    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomResetState by remember { mutableStateOf(ZoomResetState()) }
+    val zoomScale = zoomResetState.zoomScale
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var swipeSeekAccum by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(zoomResetState.isResetButtonVisible, zoomResetState.interactionVersion) {
+        if (zoomResetState.isResetButtonVisible) {
+            delay(ZoomResetState.AUTO_HIDE_DELAY_MS)
+            zoomResetState = zoomResetState.onAutoHideTimeout()
+        }
+    }
 
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.attachExternalSubtitle(it) }
@@ -252,10 +261,12 @@ fun VideoPlayerScreen(
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 if (pointerCount >= 2 && zoomChange != 1f) {
-                                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                    if (zoomScale <= 1.02f) {
-                                        zoomScale = 1f
+                                    val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                    if (nextScale <= 1.02f) {
+                                        zoomResetState = zoomResetState.onReset()
                                         panOffset = Offset.Zero
+                                    } else {
+                                        zoomResetState = zoomResetState.onZoomOrPan(nextScale)
                                     }
                                     event.changes.forEach { it.consume() }
                                 } else if (zoomScale > 1.02f && panChange != Offset.Zero) {
@@ -265,6 +276,7 @@ fun VideoPlayerScreen(
                                         x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
                                         y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
                                     )
+                                    zoomResetState = zoomResetState.onZoomOrPan(zoomScale)
                                     event.changes.forEach { it.consume() }
                                 }
                             }
@@ -277,7 +289,7 @@ fun VideoPlayerScreen(
                         onDoubleTap = { offset ->
                             if (state.isLocked) return@detectTapGestures
                             if (zoomScale > 1.05f) {
-                                zoomScale = 1f
+                                zoomResetState = zoomResetState.onReset()
                                 panOffset = Offset.Zero
                             } else if (state.gesturesEnabled) {
                                 val isRight = offset.x > size.width / 2f
@@ -349,8 +361,8 @@ fun VideoPlayerScreen(
             CircularProgressIndicator(color = colors.primaryAccent, modifier = Modifier.align(Alignment.Center))
         }
 
-        // Reset Zoom Pill
-        if (zoomScale > 1.05f && !state.isLocked) {
+        // Reset Zoom Pill (auto-hides after 2.5s of zoom inactivity)
+        if (zoomResetState.isResetButtonVisible && zoomScale > ZoomResetState.ZOOM_THRESHOLD && !state.isLocked) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -359,7 +371,7 @@ fun VideoPlayerScreen(
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.72f))
                     .clickable {
-                        zoomScale = 1f
+                        zoomResetState = zoomResetState.onReset()
                         panOffset = Offset.Zero
                     }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -722,6 +734,12 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = state.audioEnhancementStatus.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { showAudioTrackDialog = false }) { Text("Close", color = colors.primaryAccent) } }

@@ -9,7 +9,10 @@ import com.medio.player.core.utils.FormatUtils
 import com.medio.player.core.utils.LrcParser
 import com.medio.player.core.utils.SubtitleSyncUtils
 import com.medio.player.player.AudioEffectsController
+import com.medio.player.player.AudioEnhancementDetector
+import com.medio.player.player.AudioEnhancementStatus
 import com.medio.player.player.PlaybackInterruptionHandler
+import com.medio.player.ui.screens.player.ZoomResetState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -147,5 +150,58 @@ class MedioCoreUnitTest {
         handler.onRelease { focusAbandoned = true }
         assertTrue(focusAbandoned)
         assertFalse(handler.hasAudioFocus)
+    }
+
+    @Test
+    fun zoomResetState_handlesVisibilityAutoHideReappearAndReset() {
+        var state = ZoomResetState()
+        assertFalse(state.isResetButtonVisible)
+        assertEquals(1f, state.zoomScale, 0.001f)
+
+        // Zooming above 1x shows Reset button and increments interactionVersion
+        state = state.onZoomOrPan(2.0f)
+        assertTrue(state.isResetButtonVisible)
+        assertEquals(2.0f, state.zoomScale, 0.001f)
+        val firstVersion = state.interactionVersion
+
+        // Auto-hide timeout hides button while preserving zoom scale
+        state = state.onAutoHideTimeout()
+        assertFalse(state.isResetButtonVisible)
+        assertEquals(2.0f, state.zoomScale, 0.001f)
+
+        // Zooming again makes Reset button reappear and resets timer version
+        state = state.onZoomOrPan(2.5f)
+        assertTrue(state.isResetButtonVisible)
+        assertTrue(state.interactionVersion > firstVersion)
+
+        // Returning to 1x hides Reset button immediately
+        val atOneX = state.onZoomOrPan(1.0f)
+        assertFalse(atOneX.isResetButtonVisible)
+        assertEquals(1.0f, atOneX.zoomScale, 0.001f)
+
+        // Reset button click resets scale to 1f and hides button
+        val afterReset = state.onReset()
+        assertFalse(afterReset.isResetButtonVisible)
+        assertEquals(1.0f, afterReset.zoomScale, 0.001f)
+    }
+
+    @Test
+    fun audioEnhancementDetector_classifiesSupportedAndUnsupportedDevices() {
+        assertEquals(
+            AudioEnhancementStatus.AVAILABLE,
+            AudioEnhancementDetector.classify(listOf("Dolby DAX3 Audio"), spatializerAvailable = false)
+        )
+        assertEquals(
+            AudioEnhancementStatus.AVAILABLE,
+            AudioEnhancementDetector.classify(emptyList(), spatializerAvailable = true)
+        )
+        assertEquals(
+            AudioEnhancementStatus.SYSTEM_MANAGED,
+            AudioEnhancementDetector.classify(listOf("DynamicsProcessing"), spatializerAvailable = false)
+        )
+        assertEquals(
+            AudioEnhancementStatus.NOT_AVAILABLE,
+            AudioEnhancementDetector.classify(emptyList(), spatializerAvailable = false)
+        )
     }
 }
