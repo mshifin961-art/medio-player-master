@@ -1,0 +1,3 @@
+-keep class com.medio.player.core.model.** { *; }
+-keep class com.medio.player.data.local.database.entity.** { *; }
+-dontwarn androidx.media3.**
