@@ -116,6 +116,20 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun addItemsToPlaylist(playlistId: Long, items: List<MediaItem>) {
+        viewModelScope.launch {
+            items.forEach { playlistsRepository.addItemToPlaylist(playlistId, it) }
+        }
+    }
+
+    fun createPlaylistAndAddAll(name: String, items: List<MediaItem>) {
+        if (name.isBlank() || items.isEmpty()) return
+        viewModelScope.launch {
+            val id = playlistsRepository.createPlaylist(name)
+            items.forEach { playlistsRepository.addItemToPlaylist(id, it) }
+        }
+    }
+
     fun loadFolderItems(bucketId: String, mediaType: MediaType) {
         viewModelScope.launch {
             _folderItems.value = mediaRepository.getFolderItems(bucketId, mediaType)

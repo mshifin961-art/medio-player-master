@@ -1,5 +1,9 @@
 package com.medio.player.ui.screens.library
 
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,7 +69,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.medio.player.core.model.MediaItem
 import com.medio.player.core.model.SortMode
+import com.medio.player.core.utils.DeleteMediaResult
 import com.medio.player.core.utils.FormatUtils
+import com.medio.player.core.utils.MediaDeleteHelper
 import com.medio.player.ui.components.EmptyStateView
 import com.medio.player.ui.components.GlassCard
 import com.medio.player.ui.components.MediaInfoSheet
@@ -86,6 +93,17 @@ fun MusicLibraryScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var infoItem by remember { mutableStateOf<MediaItem?>(null) }
     var playlistTargetItem by remember { mutableStateOf<MediaItem?>(null) }
+    var deleteTargetItem by remember { mutableStateOf<MediaItem?>(null) }
+
+    val context = LocalContext.current
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.refresh()
+            Toast.makeText(context, "Track deleted", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Delete canceled", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -234,7 +252,8 @@ fun MusicLibraryScreen(
                                 onAddToQueue = { viewModel.addToQueue(track) },
                                 onToggleFavorite = { viewModel.toggleFavorite(track) },
                                 onAddToPlaylist = { playlistTargetItem = track },
-                                onShowInfo = { infoItem = track }
+                                onShowInfo = { infoItem = track },
+                                onDelete = { deleteTargetItem = track }
                             )
                         }
                     }
@@ -402,6 +421,33 @@ fun MusicLibraryScreen(
         MediaInfoSheet(item = item, onDismiss = { infoItem = null })
     }
 
+    deleteTargetItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetItem = null },
+            containerColor = colors.surface,
+            title = { Text("Delete Track?", color = colors.textPrimary) },
+            text = { Text("Permanently delete \"${item.title}\" from your device?", color = colors.textSecondary) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTargetItem = null
+                        when (val res = MediaDeleteHelper.requestDelete(context, listOf(item.uri))) {
+                            is DeleteMediaResult.Deleted -> {
+                                viewModel.refresh()
+                                Toast.makeText(context, "Track deleted", Toast.LENGTH_SHORT).show()
+                            }
+                            is DeleteMediaResult.NeedsConfirmation -> deleteLauncher.launch(res.intentSenderRequest)
+                            is DeleteMediaResult.Failed -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text("Delete", color = colors.secondaryAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetItem = null }) { Text("Cancel", color = colors.textTertiary) }
+            }
+        )
+    }
+
     playlistTargetItem?.let { item ->
         var newPlaylistName by remember { mutableStateOf("") }
         AlertDialog(
@@ -466,7 +512,8 @@ private fun MusicTrackRow(
     onAddToQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onShowInfo: () -> Unit
+    onShowInfo: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val colors = LocalMedioColors.current
     var menuExpanded by remember { mutableStateOf(false) }
@@ -533,6 +580,7 @@ private fun MusicTrackRow(
                 DropdownMenuItem(text = { Text("Toggle Favorite", color = colors.textPrimary) }, onClick = { menuExpanded = false; onToggleFavorite() })
                 DropdownMenuItem(text = { Text("Add to Playlist", color = colors.textPrimary) }, onClick = { menuExpanded = false; onAddToPlaylist() })
                 DropdownMenuItem(text = { Text("Media Info", color = colors.textPrimary) }, onClick = { menuExpanded = false; onShowInfo() })
+                DropdownMenuItem(text = { Text("Delete", color = colors.secondaryAccent) }, onClick = { menuExpanded = false; onDelete() })
             }
         }
     }

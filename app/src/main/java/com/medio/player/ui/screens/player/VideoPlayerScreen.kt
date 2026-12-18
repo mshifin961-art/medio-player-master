@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
+import android.util.TypedValue
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -14,6 +15,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -32,21 +38,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -68,8 +82,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,18 +93,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.medio.player.core.model.AspectRatioMode
 import com.medio.player.core.utils.FormatUtils
 import com.medio.player.ui.components.ErrorStateView
+import com.medio.player.ui.components.MediaInfoSheet
 import com.medio.player.ui.theme.LocalMedioColors
+import kotlin.math.abs
 
 @Composable
 fun VideoPlayerScreen(
     mediaUri: String,
     title: String?,
     onBack: () -> Unit,
+    playlistUris: List<String> = emptyList(),
     viewModel: VideoPlayerViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -98,8 +118,14 @@ fun VideoPlayerScreen(
 
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showAudioTrackDialog by remember { mutableStateOf(false) }
+    var showVideoTrackDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showInfoSheet by remember { mutableStateOf(false) }
+
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var swipeSeekAccum by remember { mutableFloatStateOf(0f) }
 
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.attachExternalSubtitle(it) }
@@ -111,7 +137,28 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(mediaUri) {
-        viewModel.loadVideo(mediaUri, title)
+        viewModel.loadVideo(mediaUri, title, playlistUris)
+    }
+
+    LaunchedEffect(state.defaultOrientation) {
+        activity?.requestedOrientation = when (state.defaultOrientation) {
+            "LANDSCAPE" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "PORTRAIT" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    LaunchedEffect(state.pipAutoEnter, state.isPlaying) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
+            runCatching {
+                activity.setPictureInPictureParams(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .setAutoEnterEnabled(state.pipAutoEnter && state.isPlaying)
+                        .build()
+                )
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -126,7 +173,6 @@ fun VideoPlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Video Surface
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -143,28 +189,81 @@ fun VideoPlayerScreen(
                     AspectRatioMode.RATIO_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
                     AspectRatioMode.RATIO_4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
                 }
+                view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, state.subtitleFontSize)
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = zoomScale,
+                    scaleY = zoomScale,
+                    translationX = panOffset.x,
+                    translationY = panOffset.y
+                )
         )
 
-        // Gesture Detector Layer
+        // Gesture Layer: 2-finger pinch-to-zoom, pan when zoomed, tap/double-tap/long-press, vertical brightness/volume, horizontal configurable seek
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(state.isLocked, state.gesturesEnabled, state.doubleTapSeekSec) {
+                .pointerInput(state.isLocked) {
+                    if (state.isLocked) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pointerCount = event.changes.count { it.pressed }
+                            if (pointerCount >= 2 || zoomScale > 1.02f) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (pointerCount >= 2 && zoomChange != 1f) {
+                                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                    if (zoomScale <= 1.02f) {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (zoomScale > 1.02f && panChange != Offset.Zero) {
+                                    val maxPanX = (size.width * (zoomScale - 1f)) / 2f
+                                    val maxPanY = (size.height * (zoomScale - 1f)) / 2f
+                                    panOffset = Offset(
+                                        x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                        y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(state.isLocked, state.gesturesEnabled, state.doubleTapSeekSec, zoomScale) {
                     detectTapGestures(
                         onTap = { viewModel.toggleControls() },
                         onDoubleTap = { offset ->
-                            if (!state.isLocked && state.gesturesEnabled) {
+                            if (state.isLocked) return@detectTapGestures
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else if (state.gesturesEnabled) {
                                 val isRight = offset.x > size.width / 2f
                                 val delta = state.doubleTapSeekSec * 1000L * if (isRight) 1 else -1
                                 viewModel.seekBy(delta)
                             }
+                        },
+                        onLongPress = {
+                            if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
+                                viewModel.setSpeedBoost(true)
+                            }
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (viewModel.uiState.value.isSpeedBoosted) {
+                                viewModel.setSpeedBoost(false)
+                            }
                         }
                     )
                 }
-                .pointerInput(state.isLocked, state.gesturesEnabled) {
-                    if (!state.isLocked && state.gesturesEnabled) {
+                .pointerInput(state.isLocked, state.gesturesEnabled, zoomScale) {
+                    if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
                         detectVerticalDragGestures { change, dragAmount ->
                             change.consume()
                             val isLeft = change.position.x < size.width / 2f
@@ -179,7 +278,7 @@ fun VideoPlayerScreen(
                                 val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                                 val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                                 val step = if (dragAmount < 0) 1 else -1
-                                if (kotlin.math.abs(dragAmount) > 12f) {
+                                if (abs(dragAmount) > 12f) {
                                     val newVol = (curVol + step).coerceIn(0, maxVol)
                                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
                                     val pct = ((newVol.toFloat() / maxVol.coerceAtLeast(1)) * 100).toInt()
@@ -189,30 +288,68 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
+                .pointerInput(state.isLocked, state.gesturesEnabled, state.swipeSeekSec, zoomScale) {
+                    if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { swipeSeekAccum = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                swipeSeekAccum += dragAmount
+                                val threshold = size.width * 0.14f
+                                if (abs(swipeSeekAccum) >= threshold) {
+                                    val forward = swipeSeekAccum > 0f
+                                    val deltaMs = state.swipeSeekSec * 1000L * if (forward) 1 else -1
+                                    val hud = if (forward) "⏩ +${state.swipeSeekSec}s" else "⏪ -${state.swipeSeekSec}s"
+                                    viewModel.seekBy(deltaMs, hud)
+                                    swipeSeekAccum = 0f
+                                }
+                            }
+                        )
+                    }
+                }
         )
 
-        // Buffering Indicator
         if (state.isBuffering && state.errorMessage == null) {
-            CircularProgressIndicator(
-                color = colors.primaryAccent,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            CircularProgressIndicator(color = colors.primaryAccent, modifier = Modifier.align(Alignment.Center))
         }
 
-        // Error Overlay
-        state.errorMessage?.let { err ->
-            Box(
+        // Reset Zoom Pill
+        if (zoomScale > 1.05f && !state.isLocked) {
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.85f)),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clickable {
+                        zoomScale = 1f
+                        panOffset = Offset.Zero
+                    }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ErrorStateView(message = err, onRetry = { viewModel.loadVideo(mediaUri, title) })
+                Icon(Icons.Rounded.ZoomOutMap, contentDescription = "Reset Zoom", tint = colors.primaryAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = String.format("Reset Zoom (%.1fx)", zoomScale),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
         }
 
-        // Gesture HUD (Brightness / Volume / Seek)
+        state.errorMessage?.let { err ->
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f)),
+                contentAlignment = Alignment.Center
+            ) {
+                ErrorStateView(message = err, onRetry = { viewModel.loadVideo(mediaUri, title, playlistUris) })
+            }
+        }
+
         val hudText = when {
+            state.speedBoostFeedback != null -> state.speedBoostFeedback!!
             state.brightnessPercent != null -> "Brightness ${state.brightnessPercent}%"
             state.volumePercent != null -> "Volume ${state.volumePercent}%"
             state.seekFeedbackText != null -> state.seekFeedbackText!!
@@ -223,13 +360,14 @@ fun VideoPlayerScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
+                    .background(Color.Black.copy(alpha = 0.75f))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val icon = when {
+                    state.speedBoostFeedback != null -> Icons.Rounded.FastForward
                     state.brightnessPercent != null -> Icons.Rounded.BrightnessHigh
-                    state.volumePercent != null -> Icons.Rounded.VolumeUp
+                    state.volumePercent != null -> Icons.AutoMirrored.Rounded.VolumeUp
                     else -> Icons.Rounded.Forward10
                 }
                 Icon(icon, contentDescription = null, tint = colors.primaryAccent)
@@ -238,7 +376,6 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Controls Overlay
         AnimatedVisibility(
             visible = state.areControlsVisible,
             enter = fadeIn(),
@@ -263,11 +400,7 @@ fun VideoPlayerScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.7f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.8f)
-                                )
+                                listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent, Color.Black.copy(alpha = 0.82f))
                             )
                         )
                         .statusBarsPadding()
@@ -290,6 +423,11 @@ fun VideoPlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (state.videoTracks.size > 1) {
+                            IconButton(onClick = { showVideoTrackDialog = true }) {
+                                Icon(Icons.Rounded.HighQuality, contentDescription = "Video Quality", tint = Color.White)
+                            }
+                        }
                         IconButton(onClick = { showAudioTrackDialog = true }) {
                             Icon(Icons.Rounded.Audiotrack, contentDescription = "Audio Track", tint = Color.White)
                         }
@@ -300,14 +438,15 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     activity.enterPictureInPictureMode(
-                                        PictureInPictureParams.Builder()
-                                            .setAspectRatio(Rational(16, 9))
-                                            .build()
+                                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
                                     )
                                 }
                             ) {
                                 Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White)
                             }
+                        }
+                        IconButton(onClick = { showInfoSheet = true }) {
+                            Icon(Icons.Rounded.Info, contentDescription = "Video Info", tint = Color.White)
                         }
                         IconButton(onClick = { viewModel.toggleLock() }) {
                             Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White)
@@ -321,12 +460,25 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { viewModel.seekBy(-state.doubleTapSeekSec * 1000L) },
-                            modifier = Modifier.size(56.dp)
+                            onClick = { viewModel.playPreviousVideo() },
+                            enabled = state.hasPreviousVideo,
+                            modifier = Modifier.size(46.dp)
                         ) {
-                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(34.dp))
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous Video",
+                                tint = if (state.hasPreviousVideo) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
-                        Spacer(Modifier.width(28.dp))
+                        Spacer(Modifier.width(10.dp))
+                        IconButton(
+                            onClick = { viewModel.seekBy(-state.doubleTapSeekSec * 1000L) },
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.width(18.dp))
                         Box(
                             modifier = Modifier
                                 .size(68.dp)
@@ -342,12 +494,25 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.size(38.dp)
                             )
                         }
-                        Spacer(Modifier.width(28.dp))
+                        Spacer(Modifier.width(18.dp))
                         IconButton(
                             onClick = { viewModel.seekBy(state.doubleTapSeekSec * 1000L) },
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(52.dp)
                         ) {
-                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward", tint = Color.White, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward", tint = Color.White, modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        IconButton(
+                            onClick = { viewModel.playNextVideo() },
+                            enabled = state.hasNextVideo,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Next Video",
+                                tint = if (state.hasNextVideo) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
                     }
 
@@ -374,6 +539,13 @@ fun VideoPlayerScreen(
                                 color = Color.White
                             )
                             Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { viewModel.cycleRepeatMode() }) {
+                                Icon(
+                                    imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = "Repeat",
+                                    tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) colors.primaryAccent else Color.White
+                                )
+                            }
                             Text(
                                 text = state.aspectRatioMode.label,
                                 style = MaterialTheme.typography.labelMedium,
@@ -381,7 +553,7 @@ fun VideoPlayerScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { viewModel.cycleAspectRatio() }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                             IconButton(onClick = { viewModel.cycleAspectRatio() }) {
                                 Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White)
@@ -393,7 +565,7 @@ fun VideoPlayerScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { showSpeedDialog = true }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                             IconButton(onClick = { showSpeedDialog = true }) {
                                 Icon(Icons.Rounded.Speed, contentDescription = "Speed", tint = Color.White)
@@ -453,6 +625,43 @@ fun VideoPlayerScreen(
         )
     }
 
+    if (showVideoTrackDialog) {
+        AlertDialog(
+            onDismissRequest = { showVideoTrackDialog = false },
+            containerColor = colors.surface,
+            title = { Text("Video Quality", color = colors.textPrimary) },
+            text = {
+                Column {
+                    Text(
+                        text = "Auto",
+                        color = colors.primaryAccent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.selectVideoTrack(null)
+                                showVideoTrackDialog = false
+                            }
+                            .padding(vertical = 10.dp)
+                    )
+                    state.videoTracks.forEach { vt ->
+                        Text(
+                            text = vt.label,
+                            color = if (vt.isSelected) colors.primaryAccent else colors.textPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.selectVideoTrack(vt)
+                                    showVideoTrackDialog = false
+                                }
+                                .padding(vertical = 10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showVideoTrackDialog = false }) { Text("Close", color = colors.primaryAccent) } }
+        )
+    }
+
     if (showAudioTrackDialog) {
         AlertDialog(
             onDismissRequest = { showAudioTrackDialog = false },
@@ -487,7 +696,7 @@ fun VideoPlayerScreen(
         AlertDialog(
             onDismissRequest = { showSubtitleDialog = false },
             containerColor = colors.surface,
-            title = { Text("Subtitles", color = colors.textPrimary) },
+            title = { Text("Subtitles & Sync", color = colors.textPrimary) },
             text = {
                 Column {
                     Text(
@@ -499,7 +708,7 @@ fun VideoPlayerScreen(
                                 viewModel.selectSubtitleTrack(null)
                                 showSubtitleDialog = false
                             }
-                            .padding(vertical = 10.dp)
+                            .padding(vertical = 8.dp)
                     )
                     state.subtitleTracks.forEach { sub ->
                         Text(
@@ -511,12 +720,12 @@ fun VideoPlayerScreen(
                                     viewModel.selectSubtitleTrack(sub)
                                     showSubtitleDialog = false
                                 }
-                                .padding(vertical = 10.dp)
+                                .padding(vertical = 8.dp)
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "+ Load External Subtitle (.srt / .vtt)",
+                        text = "+ Load External Subtitle (.srt / .vtt / .ass)",
                         color = colors.primaryAccent,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -525,8 +734,26 @@ fun VideoPlayerScreen(
                                 showSubtitleDialog = false
                                 subtitlePicker.launch(arrayOf("*/*"))
                             }
-                            .padding(vertical = 10.dp)
+                            .padding(vertical = 8.dp)
                     )
+                    if (state.hasExternalSubtitle) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Subtitle Sync: ${String.format("%.1fs", state.subtitleDelayMs / 1000f)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = { viewModel.adjustSubtitleDelay(-500L) }) { Text("-0.5s", color = colors.primaryAccent) }
+                            TextButton(onClick = { viewModel.adjustSubtitleDelay(-100L) }) { Text("-0.1s", color = colors.primaryAccent) }
+                            TextButton(onClick = { viewModel.resetSubtitleDelay() }) { Text("0s", color = colors.textPrimary) }
+                            TextButton(onClick = { viewModel.adjustSubtitleDelay(100L) }) { Text("+0.1s", color = colors.primaryAccent) }
+                            TextButton(onClick = { viewModel.adjustSubtitleDelay(500L) }) { Text("+0.5s", color = colors.primaryAccent) }
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showSubtitleDialog = false }) { Text("Close", color = colors.primaryAccent) } }
@@ -558,5 +785,11 @@ fun VideoPlayerScreen(
             },
             confirmButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close", color = colors.primaryAccent) } }
         )
+    }
+
+    if (showInfoSheet) {
+        state.currentMediaItem?.let { item ->
+            MediaInfoSheet(item = item, onDismiss = { showInfoSheet = false })
+        }
     }
 }
