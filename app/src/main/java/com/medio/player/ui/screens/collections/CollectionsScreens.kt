@@ -1,6 +1,7 @@
 package com.medio.player.ui.screens.collections
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -201,6 +205,7 @@ fun PlaylistsScreen(
     val colors = LocalMedioColors.current
     val playlists by viewModel.playlists.collectAsState()
     var showCreateDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<com.medio.player.core.model.Playlist?>(null) }
 
     Scaffold(
         containerColor = colors.background,
@@ -241,6 +246,9 @@ fun PlaylistsScreen(
                                     Text(pl.name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                     Text("${pl.itemCount} items", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
                                 }
+                                IconButton(onClick = { renameTarget = pl }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = colors.textTertiary)
+                                }
                                 IconButton(onClick = { viewModel.deletePlaylist(pl.id) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = colors.textTertiary)
                                 }
@@ -280,6 +288,35 @@ fun PlaylistsScreen(
             }
         )
     }
+
+    renameTarget?.let { target ->
+        var newName by remember(target.id) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = colors.surface,
+            title = { Text("Rename Playlist", color = colors.textPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Playlist name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.renamePlaylist(target.id, newName)
+                        renameTarget = null
+                    }
+                ) { Text("Save", color = colors.primaryAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel", color = colors.textTertiary) }
+            }
+        )
+    }
 }
 
 @Composable
@@ -287,6 +324,7 @@ fun PlaylistDetailScreen(
     playlistId: Long,
     playlistName: String,
     onBack: () -> Unit,
+    onPlayVideo: (String, String?) -> Unit,
     onOpenNowPlaying: () -> Unit,
     viewModel: CollectionsViewModel = hiltViewModel()
 ) {
@@ -314,16 +352,24 @@ fun PlaylistDetailScreen(
                 items(items, key = { it.uriString }) { track ->
                     GlassCard(
                         onClick = {
-                            viewModel.playAudio(track, items)
-                            onOpenNowPlaying()
+                            if (track.mediaType == MediaType.VIDEO) {
+                                onPlayVideo(track.uriString, track.title)
+                            } else {
+                                viewModel.playAudio(track, items.filter { it.mediaType == MediaType.AUDIO })
+                                onOpenNowPlaying()
+                            }
                         }
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.primaryAccent)
+                            Icon(
+                                imageVector = if (track.mediaType == MediaType.VIDEO) Icons.Rounded.VideoLibrary else Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = colors.primaryAccent
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(track.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(track.artist ?: "Unknown Artist", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                                Text(track.artist ?: FormatUtils.formatDuration(track.duration), style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
                             }
                             IconButton(onClick = { viewModel.removeItemFromPlaylist(playlistId, track.uriString) }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = colors.textTertiary)
@@ -384,7 +430,27 @@ fun QueueScreen(
             ) {
                 itemsIndexed(queue, key = { index, item -> "${index}_${item.uriString}" }) { index, item ->
                     val isCurrent = item.uriString == current?.uriString
-                    GlassCard(onClick = { viewModel.playQueueIndex(index) }) {
+                    var dragAccum by remember { mutableStateOf(0f) }
+                    GlassCard(
+                        modifier = Modifier.pointerInput(index, queue.size) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { dragAccum = 0f },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccum += dragAmount.y
+                                    val rowHeightPx = 140f
+                                    if (dragAccum > rowHeightPx && index < queue.lastIndex) {
+                                        viewModel.moveQueueItem(index, index + 1)
+                                        dragAccum = 0f
+                                    } else if (dragAccum < -rowHeightPx && index > 0) {
+                                        viewModel.moveQueueItem(index, index - 1)
+                                        dragAccum = 0f
+                                    }
+                                }
+                            )
+                        },
+                        onClick = { viewModel.playQueueIndex(index) }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -392,6 +458,12 @@ fun QueueScreen(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                Icons.Rounded.DragHandle,
+                                contentDescription = "Drag to reorder",
+                                tint = colors.textTertiary
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Icon(
                                 Icons.Rounded.MusicNote,
                                 contentDescription = null,

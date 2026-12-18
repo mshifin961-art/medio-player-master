@@ -72,6 +72,11 @@ class CollectionsViewModel @Inject constructor(
         viewModelScope.launch { playlistsRepository.createPlaylist(name) }
     }
 
+    fun renamePlaylist(id: Long, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch { playlistsRepository.renamePlaylist(id, newName) }
+    }
+
     fun deletePlaylist(id: Long) {
         viewModelScope.launch { playlistsRepository.deletePlaylist(id) }
     }

@@ -1,26 +1,25 @@
-# MEDIO Player V2 Testing Report
+# MEDIO Player V2 — Final Testing Report
 
 ## 1. Unit Tests (`:app:testDebugUnitTest`)
 - **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 5 tests
-- **Passed**: 5
+- **Executed**: 7 tests
+- **Passed**: 7
 - **Failed / Skipped / Errors**: 0
-- **Test Cases Verified**:
+- **Test Cases**:
   1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
-  2. `audioEffectsController_handlesUnattachedStateSafely` — PASS
-  3. `playbackHistory_progressFraction_isClamped` — PASS
-  4. `mediaItem_resolutionLabel_detects4k1080p720p` — PASS
-  5. `formatFileSize_formatsBytesKbMbGbCorrectly` — PASS
+  2. `formatFileSize_formatsBytesKbMbGbCorrectly` — PASS
+  3. `mediaItem_resolutionLabel_detects4k1080p720p` — PASS
+  4. `playbackHistory_progressFraction_isClamped` — PASS
+  5. `audioEffectsController_handlesUnattachedStateSafely` — PASS
+  6. `lrcParser_parsesSyncedTimestampsAndFindsActiveLine` — PASS
+  7. `subtitleSyncUtils_shiftsSrtAndVttTimestampsSafely` — PASS
 
 ## 2. Build & APK Verification (`:app:assembleDebug`)
-- **Result**: `BUILD SUCCESSFUL`
+- **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
+- **Result**: `BUILD SUCCESSFUL in 15m 50s`
 - **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
-- **APK Size**: 21,790,138 bytes (~20.78 MB)
-- **Package ID**: `com.medio.player.debug` (release `com.medio.player`)
+- **APK Size**: 28,672,854 bytes (~27.34 MB)
+- **Native Libraries Verified**: `libffmpegJNI.so`, `libdatastore_shared_counter.so`
 
-## 3. Compilation Fixes Applied During Build Cycle
-- `MainActivity.kt`: Removed explicit nullable type `: Uri?` on `val uri = when (...) ?: return` so Kotlin smart-casted `uri` as non-null `Uri`.
-- `NowPlayingScreen.kt`: Scoped `track?.let { ... }` for `MediaInfoSheet` outside the early-return `Column`.
-
-## 4. Remaining Limitations / Environment Notes
-- `adb devices` reported no attached physical Android device or emulator during this session, so on-device APK installation, UI instrumentation tests, and live hardware playback verification were not executed.
+## 3. Physical Device Verification (`adb devices`)
+- `adb devices` showed **0 attached devices**; therefore, on-device installation on the Redmi Note 9 Pro Max, Logcat inspection, Telegram `Open With` live test, AC-3/E-AC-3 sample playback, background notification controls, and hardware EQ verification could not be executed in this environment and remain pending real-device testing.

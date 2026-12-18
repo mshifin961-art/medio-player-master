@@ -5,6 +5,8 @@ import com.medio.player.core.model.MediaItem
 import com.medio.player.core.model.MediaType
 import com.medio.player.core.model.PlaybackHistory
 import com.medio.player.core.utils.FormatUtils
+import com.medio.player.core.utils.LrcParser
+import com.medio.player.core.utils.SubtitleSyncUtils
 import com.medio.player.player.AudioEffectsController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,5 +72,40 @@ class MedioCoreUnitTest {
         assertEquals(1000, state.bassBoostStrength)
         assertEquals(0, state.virtualizerStrength)
         assertEquals(800, state.loudnessGainMb)
+    }
+
+    @Test
+    fun lrcParser_parsesSyncedTimestampsAndFindsActiveLine() {
+        val raw = """
+            [ar:Test Artist]
+            [00:05.50]First line
+            [00:12.00]Second line
+            [01:02.250]Third line
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw)
+        assertEquals(3, lines.size)
+        assertEquals(5_500L, lines[0].timestampMs)
+        assertEquals("First line", lines[0].text)
+        assertEquals(62_250L, lines[2].timestampMs)
+
+        assertEquals(-1, LrcParser.findActiveLineIndex(lines, 1_000L))
+        assertEquals(0, LrcParser.findActiveLineIndex(lines, 7_000L))
+        assertEquals(1, LrcParser.findActiveLineIndex(lines, 15_000L))
+        assertEquals(2, LrcParser.findActiveLineIndex(lines, 70_000L))
+    }
+
+    @Test
+    fun subtitleSyncUtils_shiftsSrtAndVttTimestampsSafely() {
+        val srt = "1\n00:00:02,000 --> 00:00:05,500\nHello world"
+        val shiftedForward = SubtitleSyncUtils.shiftSubtitleText(srt, 1500L, isVtt = false)
+        assertTrue(shiftedForward.contains("00:00:03,500 --> 00:00:07,000"))
+
+        val shiftedClamped = SubtitleSyncUtils.shiftSubtitleText(srt, -3000L, isVtt = false)
+        assertTrue(shiftedClamped.contains("00:00:00,000 --> 00:00:02,500"))
+
+        val vtt = "00:00:10.000 --> 00:00:12.500\nVTT cue"
+        val shiftedVtt = SubtitleSyncUtils.shiftSubtitleText(vtt, -500L, isVtt = true)
+        assertTrue(shiftedVtt.contains("00:00:09.500 --> 00:00:12.000"))
     }
 }
