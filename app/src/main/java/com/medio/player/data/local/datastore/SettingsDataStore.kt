@@ -7,15 +7,18 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.medio.player.core.model.AccentColorOption
 import com.medio.player.core.model.EqualizerPreset
 import com.medio.player.core.model.ThemeMode
+import com.medio.player.core.stream.SavedStream
+import com.medio.player.core.stream.StreamType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,7 +45,7 @@ class SettingsDataStore @Inject constructor(
         // Audio Session Restoration
         val LAST_AUDIO_URI = stringPreferencesKey("last_audio_uri")
         val LAST_AUDIO_QUEUE = stringPreferencesKey("last_audio_queue")
-        val LAST_AUDIO_POSITION_MS = longPreferencesKey("last_audio_position_ms")
+        val LAST_AUDIO_POSITION_MS = androidx.datastore.preferences.core.longPreferencesKey("last_audio_position_ms")
 
         // Audio & Effects
         val AUDIO_SKIP_SILENCE = booleanPreferencesKey("audio_skip_silence")
@@ -61,6 +64,8 @@ class SettingsDataStore @Inject constructor(
         val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
         val LOUDNESS_GAIN_MB = intPreferencesKey("loudness_gain_mb")
         val SHOW_HIDDEN_FOLDERS = booleanPreferencesKey("show_hidden_folders")
+        val SAVED_STREAMS = stringPreferencesKey("saved_streams")
+        val RECENT_STREAMS = stringPreferencesKey("recent_streams")
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
@@ -109,6 +114,8 @@ class SettingsDataStore @Inject constructor(
     val loudnessEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.LOUDNESS_ENABLED] ?: false }
     val loudnessGainMb: Flow<Int> = context.dataStore.data.map { it[Keys.LOUDNESS_GAIN_MB] ?: 400 }
     val showHiddenFolders: Flow<Boolean> = context.dataStore.data.map { it[Keys.SHOW_HIDDEN_FOLDERS] ?: false }
+    val savedStreams: Flow<List<SavedStream>> = context.dataStore.data.map { decodeStreams(it[Keys.SAVED_STREAMS]) }
+    val recentStreams: Flow<List<SavedStream>> = context.dataStore.data.map { decodeStreams(it[Keys.RECENT_STREAMS]) }
 
     suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     suspend fun setThemeMode(mode: ThemeMode) = context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -147,4 +154,63 @@ class SettingsDataStore @Inject constructor(
     suspend fun setLoudnessEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.LOUDNESS_ENABLED] = enabled }
     suspend fun setLoudnessGainMb(gainMb: Int) = context.dataStore.edit { it[Keys.LOUDNESS_GAIN_MB] = gainMb }
     suspend fun setShowHiddenFolders(show: Boolean) = context.dataStore.edit { it[Keys.SHOW_HIDDEN_FOLDERS] = show }
+
+    suspend fun saveStream(stream: SavedStream) = context.dataStore.edit { prefs ->
+        val current = decodeStreams(prefs[Keys.SAVED_STREAMS]).filterNot { it.url == stream.url }
+        prefs[Keys.SAVED_STREAMS] = encodeStreams((listOf(stream) + current).take(30))
+    }
+
+    suspend fun removeSavedStream(url: String) = context.dataStore.edit { prefs ->
+        val updated = decodeStreams(prefs[Keys.SAVED_STREAMS]).filterNot { it.url == url }
+        prefs[Keys.SAVED_STREAMS] = encodeStreams(updated)
+    }
+
+    suspend fun recordRecentStream(stream: SavedStream) = context.dataStore.edit { prefs ->
+        val current = decodeStreams(prefs[Keys.RECENT_STREAMS]).filterNot { it.url == stream.url }
+        prefs[Keys.RECENT_STREAMS] = encodeStreams((listOf(stream) + current).take(20))
+    }
+
+    suspend fun clearRecentStreams() = context.dataStore.edit { it.remove(Keys.RECENT_STREAMS) }
+
+    private fun encodeStreams(items: List<SavedStream>): String {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("url", item.url)
+                    put("title", item.title)
+                    put("type", item.streamType.name)
+                    put("ua", item.userAgent)
+                    put("ref", item.referer)
+                    put("ts", item.timestampMs)
+                }
+            )
+        }
+        return array.toString()
+    }
+
+    private fun decodeStreams(raw: String?): List<SavedStream> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val url = obj.optString("url").takeIf { it.isNotBlank() } ?: continue
+                    val typeName = obj.optString("type", StreamType.HTTP_STREAM.name)
+                    val streamType = runCatching { StreamType.valueOf(typeName) }.getOrDefault(StreamType.HTTP_STREAM)
+                    add(
+                        SavedStream(
+                            url = url,
+                            title = obj.optString("title").ifBlank { url },
+                            streamType = streamType,
+                            userAgent = obj.optString("ua"),
+                            referer = obj.optString("ref"),
+                            timestampMs = obj.optLong("ts", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }
