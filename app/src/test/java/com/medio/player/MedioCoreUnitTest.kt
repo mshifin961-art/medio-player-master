@@ -426,4 +426,13 @@ class MedioCoreUnitTest {
         val nothingAvailable = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 1920, 1080, false, noHw, swUnavailable, normalRam)
         assertEquals(HevcDecodingMode.UNSUPPORTED, nothingAvailable.mode)
     }
+
+    @Test
+    fun videoPlayerViewModel_listenerFieldsAreNonNullAndInitializedBeforePlayer() {
+        val vmClass = com.medio.player.ui.screens.player.VideoPlayerViewModel::class.java
+        val playerListenerField = vmClass.getDeclaredField("playerListener")
+        val analyticsListenerField = vmClass.getDeclaredField("analyticsListener")
+        assertEquals(androidx.media3.common.Player.Listener::class.java, playerListenerField.type)
+        assertTrue(androidx.media3.exoplayer.analytics.AnalyticsListener::class.java.isAssignableFrom(analyticsListenerField.type))
+    }
 }

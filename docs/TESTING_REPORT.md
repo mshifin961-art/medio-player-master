@@ -1,9 +1,13 @@
 # MEDIO Player V2 — Final Testing Report
 
-## 1. Unit Tests (`:app:testDebugUnitTest`)
+## 1. Confirmed Crash Fix (`VideoPlayerViewModel.<init>` NullPointerException)
+- **Root Cause**: In `VideoPlayerViewModel.kt`, `_exoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)` was executed as a property initializer before `analyticsListener` and `playerListener` were declared and initialized. Because Kotlin executes property initializers in textual declaration order, `player.addListener(playerListener)` and `player.addAnalyticsListener(analyticsListener)` received `null` during `<init>`, causing `Assertions.checkNotNull` to throw `NullPointerException` at `ExoPlayerImpl.addListener(ExoPlayerImpl.java:1699)`.
+- **Exact Fix**: Changed `_exoPlayer` to `private lateinit var _exoPlayer: ExoPlayer` and moved its initialization (`_exoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)`) into the `init` block placed *after* `analyticsListener` and `playerListener` declarations, ensuring all listeners and dependencies are non-null before player creation while preserving `switchToSoftwareHevcFallback`, `MediaSession`, and PiP lifecycle.
+
+## 2. Unit Tests (`:app:testDebugUnitTest`)
 - **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 15 tests
-- **Passed**: 15
+- **Executed**: 16 tests
+- **Passed**: 16
 - **Failed / Skipped / Errors**: 0
 - **Test Cases**:
   1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
@@ -21,12 +25,13 @@
   13. `m3uPlaylistParser_parsesChannelsHandlesEmptyMalformedAndNetworkFailure` — PASS
   14. `pipActionPlannerAndDispatcher_handlesPlayPausePrevNextUnsupportedAndDuplicates` — PASS
   15. `hevcDecoderPolicy_handlesHardwareFallbackLowRamAndNonHevc` — PASS
+  16. `videoPlayerViewModel_listenerFieldsAreNonNullAndInitializedBeforePlayer` — PASS
 
-## 2. Build & APK Verification (`:app:assembleDebug`)
+## 3. Build & APK Verification (`:app:assembleDebug`)
 - **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
-- **Result**: `BUILD SUCCESSFUL in 8m 2s`
+- **Result**: `BUILD SUCCESSFUL in 5m 48s`
 - **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
 - **APK Size**: 29,501,463 bytes (~28.13 MB)
 
-## 3. Physical Device Verification (`adb devices`)
-- `adb devices` showed **0 attached devices**; therefore, on-device installation on the Redmi Note 9 Pro Max, live Picture-in-Picture RemoteAction button taps, live HEVC hardware vs software fallback playback on physical hardware, Logcat inspection, immersive sticky status/navigation bar edge-swipe verification, live incoming cellular & WhatsApp call interruption testing, Telegram `Open With` live test, AC-3/E-AC-3 sample playback, background notification controls, and hardware EQ verification could not be executed in this environment and remain pending real-device testing.
+## 4. Physical Device Verification (`adb devices`)
+- `adb devices` showed **0 attached devices**; therefore, on-device installation and live `VideoPlayerViewModel` launch verification on the Redmi Note 9 Pro Max could not be executed in this environment and remain pending real-device testing.

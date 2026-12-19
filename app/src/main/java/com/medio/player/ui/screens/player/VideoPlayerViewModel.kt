@@ -129,7 +129,7 @@ class VideoPlayerViewModel @Inject constructor(
     }
 
     private var mediaSession: MediaSession? = null
-    private var _exoPlayer: ExoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)
+    private lateinit var _exoPlayer: ExoPlayer
     val exoPlayer: ExoPlayer
         get() = _exoPlayer
 
@@ -179,33 +179,6 @@ class VideoPlayerViewModel @Inject constructor(
     private var sleepTimerJob: Job? = null
     private var hudClearJob: Job? = null
     private var progressTickCount = 0
-
-    init {
-        viewModelScope.launch {
-            val gestures = settingsDataStore.gesturesEnabled.first()
-            val seekSec = settingsDataStore.doubleTapSeekSeconds.first()
-            val swipeSec = settingsDataStore.swipeSeekSeconds.first()
-            val defaultSpeed = settingsDataStore.defaultSpeed.first()
-            val orientation = settingsDataStore.defaultOrientation.first()
-            val subSize = settingsDataStore.subtitleFontSize.first()
-            val pipAuto = settingsDataStore.pipAutoEnter.first()
-            val enhancementStatus = AudioEnhancementDetector.detect(context)
-            preBoostSpeed = defaultSpeed
-            _uiState.update {
-                it.copy(
-                    gesturesEnabled = gestures,
-                    doubleTapSeekSec = seekSec,
-                    swipeSeekSec = swipeSec,
-                    playbackSpeed = defaultSpeed,
-                    defaultOrientation = orientation,
-                    subtitleFontSize = subSize,
-                    pipAutoEnter = pipAuto,
-                    audioEnhancementStatus = enhancementStatus
-                )
-            }
-            exoPlayer.playbackParameters = PlaybackParameters(defaultSpeed)
-        }
-    }
 
     private fun createLoadControl(): DefaultLoadControl {
         return if (memoryProfile.useConservativeBuffering) {
@@ -406,13 +379,41 @@ class VideoPlayerViewModel @Inject constructor(
                         "Stream server returned an HTTP error."
                     else -> "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this media."}"
                 }
-                _uiState.update {
+                    _uiState.update {
                     it.copy(
                         isBuffering = false,
                         errorMessage = friendlyMsg
                     )
                 }
             }
+        }
+    }
+
+    init {
+        _exoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)
+        viewModelScope.launch {
+            val gestures = settingsDataStore.gesturesEnabled.first()
+            val seekSec = settingsDataStore.doubleTapSeekSeconds.first()
+            val swipeSec = settingsDataStore.swipeSeekSeconds.first()
+            val defaultSpeed = settingsDataStore.defaultSpeed.first()
+            val orientation = settingsDataStore.defaultOrientation.first()
+            val subSize = settingsDataStore.subtitleFontSize.first()
+            val pipAuto = settingsDataStore.pipAutoEnter.first()
+            val enhancementStatus = AudioEnhancementDetector.detect(context)
+            preBoostSpeed = defaultSpeed
+            _uiState.update {
+                it.copy(
+                    gesturesEnabled = gestures,
+                    doubleTapSeekSec = seekSec,
+                    swipeSeekSec = swipeSec,
+                    playbackSpeed = defaultSpeed,
+                    defaultOrientation = orientation,
+                    subtitleFontSize = subSize,
+                    pipAutoEnter = pipAuto,
+                    audioEnhancementStatus = enhancementStatus
+                )
+            }
+            exoPlayer.playbackParameters = PlaybackParameters(defaultSpeed)
         }
     }
 
