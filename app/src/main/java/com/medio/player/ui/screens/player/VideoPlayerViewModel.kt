@@ -20,7 +20,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import com.medio.player.core.stream.StreamSessionHeaders
+import com.medio.player.core.stream.StreamUrlAnalyzer
 import com.medio.player.core.model.AspectRatioMode
 import com.medio.player.core.model.AudioTrackInfo
 import com.medio.player.core.model.MediaItem
@@ -229,7 +234,7 @@ class VideoPlayerViewModel @Inject constructor(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Log.e("MedioVideoError", "Code=${error.errorCodeName} msg=${error.message}", error)
+                Log.e("MedioVideoError", "Code=${error.errorCodeName}")
                 val uri = Uri.parse(currentUriString)
                 if (uri.scheme == "content" && !hasAttemptedCacheFallback) {
                     hasAttemptedCacheFallback = true
@@ -250,10 +255,20 @@ class VideoPlayerViewModel @Inject constructor(
                         }
                     }
                 } else {
+                    val friendlyMsg = when {
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+                            "Cleartext HTTP is blocked by Android network security. Use an HTTPS stream URL."
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                            "Stream connection failed or timed out. Check the URL and your network."
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                            "Stream server returned an HTTP error."
+                        else -> "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this media."}"
+                    }
                     _uiState.update {
                         it.copy(
                             isBuffering = false,
-                            errorMessage = "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this video."}"
+                            errorMessage = friendlyMsg
                         )
                     }
                 }
@@ -290,23 +305,50 @@ class VideoPlayerViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            val autoResume = settingsDataStore.autoResume.first()
+            val isNetwork = StreamUrlAnalyzer.isNetworkStream(uriString)
+            val streamType = if (isNetwork) StreamUrlAnalyzer.analyze(uriString) else null
+            val mimeType = streamType?.let { StreamUrlAnalyzer.mimeTypeFor(it) }
+            val media3Item = Media3Item.Builder()
+                .setUri(parsedUri)
+                .apply { if (mimeType != null) setMimeType(mimeType) }
+                .build()
+
+            val headers = if (isNetwork) StreamSessionHeaders.get(uriString) else emptyMap()
+            val autoResume = if (isNetwork) false else settingsDataStore.autoResume.first()
             val startPos = if (autoResume) historyRepository.getLastPosition(uriString) else 0L
-            exoPlayer.setMediaItem(Media3Item.fromUri(parsedUri), startPos)
+
+            if (isNetwork && headers.isNotEmpty()) {
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(15_000)
+                    .setReadTimeoutMs(30_000)
+                    .setDefaultRequestProperties(headers)
+                val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+                val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(media3Item)
+                exoPlayer.setMediaSource(mediaSource, startPos)
+            } else {
+                exoPlayer.setMediaItem(media3Item, startPos)
+            }
             exoPlayer.prepare()
             playWithAudioFocus()
 
-            val allVideos = runCatching { mediaRepository.videos.first() }.getOrDefault(emptyList())
-            videoQueue = if (playlistUris.isNotEmpty()) {
-                val byUri = allVideos.associateBy { it.uriString }
-                playlistUris.mapNotNull { byUri[it] }
+            if (!isNetwork) {
+                val allVideos = runCatching { mediaRepository.videos.first() }.getOrDefault(emptyList())
+                videoQueue = if (playlistUris.isNotEmpty()) {
+                    val byUri = allVideos.associateBy { it.uriString }
+                    playlistUris.mapNotNull { byUri[it] }
+                } else {
+                    allVideos
+                }
+                currentQueueIndex = videoQueue.indexOfFirst { it.uriString == uriString }
+                updateQueueFlags()
+                if (currentQueueIndex in videoQueue.indices) {
+                    _uiState.update { it.copy(currentMediaItem = videoQueue[currentQueueIndex]) }
+                }
             } else {
-                allVideos
-            }
-            currentQueueIndex = videoQueue.indexOfFirst { it.uriString == uriString }
-            updateQueueFlags()
-            if (currentQueueIndex in videoQueue.indices) {
-                _uiState.update { it.copy(currentMediaItem = videoQueue[currentQueueIndex]) }
+                videoQueue = emptyList()
+                currentQueueIndex = -1
+                updateQueueFlags()
             }
         }
     }

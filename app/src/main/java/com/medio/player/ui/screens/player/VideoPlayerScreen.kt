@@ -19,9 +19,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,6 +136,10 @@ fun VideoPlayerScreen(
     var zoomResetState by remember { mutableStateOf(ZoomResetState()) }
     var swipeSeekAccum by remember { mutableFloatStateOf(0f) }
 
+    val currentGesturesEnabled by rememberUpdatedState(state.gesturesEnabled)
+    val currentDoubleTapSeekSec by rememberUpdatedState(state.doubleTapSeekSec)
+    val currentSwipeSeekSec by rememberUpdatedState(state.swipeSeekSec)
+
     LaunchedEffect(zoomResetState.isResetButtonVisible, zoomResetState.interactionVersion) {
         if (zoomResetState.isResetButtonVisible) {
             delay(ZoomResetState.AUTO_HIDE_DELAY_MS)
@@ -246,7 +249,10 @@ fun VideoPlayerScreen(
                 )
         )
 
-        // Gesture Layer: 2-finger pinch-to-zoom, pan when zoomed, tap/double-tap/long-press, vertical brightness/volume, horizontal configurable seek
+        // Gesture Layer:
+        // 1) Two-finger pinch-to-zoom (1x-4x) & bounded two-finger pan (never consumes 1-finger events)
+        // 2) One-finger tap, 3-zone double-tap (left/right skip + center zoom toggle), long-press 2x
+        // 3) One-finger axis-locked horizontal seek & vertical brightness/volume (active at both 1x and zoomed)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -257,50 +263,60 @@ fun VideoPlayerScreen(
                         do {
                             val event = awaitPointerEvent()
                             val pointerCount = event.changes.count { it.pressed }
-                            if (pointerCount >= 2 || zoomScale > 1.02f) {
+                            if (pointerCount >= 2) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
-                                if (pointerCount >= 2 && zoomChange != 1f) {
-                                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                    if (zoomScale <= 1.02f) {
-                                        zoomScale = 1f
-                                        panOffset = Offset.Zero
-                                        zoomResetState = zoomResetState.onZoomReturnedToOneX()
-                                    } else {
-                                        zoomResetState = zoomResetState.onZoomInteraction(zoomScale)
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                } else if (zoomScale > 1.02f && panChange != Offset.Zero) {
-                                    val maxPanX = (size.width * (zoomScale - 1f)) / 2f
-                                    val maxPanY = (size.height * (zoomScale - 1f)) / 2f
-                                    panOffset = Offset(
-                                        x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
-                                        y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                val nextScale = VideoGestureMath.clampZoomScale(zoomScale * zoomChange)
+                                zoomScale = nextScale
+                                if (nextScale <= 1.02f) {
+                                    panOffset = Offset.Zero
+                                    zoomResetState = zoomResetState.onZoomReturnedToOneX()
+                                } else {
+                                    panOffset = VideoGestureMath.clampPanOffset(
+                                        currentOffset = panOffset,
+                                        panDelta = panChange,
+                                        zoomScale = nextScale,
+                                        viewportWidth = size.width.toFloat(),
+                                        viewportHeight = size.height.toFloat()
                                     )
-                                    zoomResetState = zoomResetState.onZoomInteraction(zoomScale)
-                                    event.changes.forEach { it.consume() }
+                                    zoomResetState = zoomResetState.onZoomInteraction(nextScale)
                                 }
+                                event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(state.isLocked, state.gesturesEnabled, state.doubleTapSeekSec, zoomScale) {
+                .pointerInput(state.isLocked) {
+                    if (state.isLocked) return@pointerInput
                     detectTapGestures(
                         onTap = { viewModel.toggleControls() },
                         onDoubleTap = { offset ->
-                            if (state.isLocked) return@detectTapGestures
-                            if (zoomScale > 1.05f) {
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
-                                zoomResetState = zoomResetState.onZoomReturnedToOneX()
-                            } else if (state.gesturesEnabled) {
-                                val isRight = offset.x > size.width / 2f
-                                val delta = state.doubleTapSeekSec * 1000L * if (isRight) 1 else -1
-                                viewModel.seekBy(delta)
+                            when (VideoGestureMath.classifyDoubleTapZone(offset.x, size.width.toFloat())) {
+                                DoubleTapZone.LEFT_SKIP_BACK -> {
+                                    if (currentGesturesEnabled) {
+                                        viewModel.seekBy(-currentDoubleTapSeekSec * 1000L)
+                                    }
+                                }
+                                DoubleTapZone.RIGHT_SKIP_FORWARD -> {
+                                    if (currentGesturesEnabled) {
+                                        viewModel.seekBy(currentDoubleTapSeekSec * 1000L)
+                                    }
+                                }
+                                DoubleTapZone.CENTER_ZOOM_TOGGLE -> {
+                                    val nextScale = VideoGestureMath.toggleCenterZoom(zoomScale)
+                                    zoomScale = nextScale
+                                    if (nextScale <= 1.02f) {
+                                        panOffset = Offset.Zero
+                                        zoomResetState = zoomResetState.onZoomReturnedToOneX()
+                                    } else {
+                                        panOffset = Offset.Zero
+                                        zoomResetState = zoomResetState.onZoomInteraction(nextScale)
+                                    }
+                                }
                             }
                         },
                         onLongPress = {
-                            if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
+                            if (currentGesturesEnabled) {
                                 viewModel.setSpeedBoost(true)
                             }
                         },
@@ -312,49 +328,81 @@ fun VideoPlayerScreen(
                         }
                     )
                 }
-                .pointerInput(state.isLocked, state.gesturesEnabled, zoomScale) {
-                    if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
-                        detectVerticalDragGestures { change, dragAmount ->
-                            change.consume()
-                            val isLeft = change.position.x < size.width / 2f
-                            val deltaRatio = -dragAmount / size.height.toFloat()
-                            if (isLeft) {
-                                currentBrightness = (currentBrightness + deltaRatio).coerceIn(0.05f, 1f)
-                                activity?.window?.let { win ->
-                                    win.attributes = win.attributes.apply { screenBrightness = currentBrightness }
+                .pointerInput(state.isLocked) {
+                    if (state.isLocked) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        var prevPos = down.position
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var lockedAxis = DragAxis.NONE
+                        swipeSeekAccum = 0f
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty() || pressed.size >= 2) break
+                            if (!currentGesturesEnabled || viewModel.uiState.value.isSpeedBoosted) {
+                                prevPos = pressed.first().position
+                                continue
+                            }
+
+                            val change = pressed.first()
+                            val dx = change.position.x - prevPos.x
+                            val dy = change.position.y - prevPos.y
+                            prevPos = change.position
+                            totalDx += dx
+                            totalDy += dy
+
+                            if (lockedAxis == DragAxis.NONE) {
+                                lockedAxis = VideoGestureMath.classifyDragAxis(
+                                    totalDx = totalDx,
+                                    totalDy = totalDy,
+                                    startX = startX,
+                                    viewportWidth = size.width.toFloat(),
+                                    touchSlop = viewConfiguration.touchSlop
+                                )
+                            }
+
+                            when (lockedAxis) {
+                                DragAxis.HORIZONTAL_SEEK -> {
+                                    change.consume()
+                                    swipeSeekAccum += dx
+                                    val threshold = size.width * 0.14f
+                                    if (abs(swipeSeekAccum) >= threshold) {
+                                        val forward = swipeSeekAccum > 0f
+                                        val sec = currentSwipeSeekSec
+                                        val deltaMs = sec * 1000L * if (forward) 1 else -1
+                                        val hud = if (forward) "⏩ +${sec}s" else "⏪ -${sec}s"
+                                        viewModel.seekBy(deltaMs, hud)
+                                        swipeSeekAccum = 0f
+                                    }
                                 }
-                                viewModel.showBrightnessHud((currentBrightness * 100).toInt())
-                            } else {
-                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                val step = if (dragAmount < 0) 1 else -1
-                                if (abs(dragAmount) > 12f) {
-                                    val newVol = (curVol + step).coerceIn(0, maxVol)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                                    val pct = ((newVol.toFloat() / maxVol.coerceAtLeast(1)) * 100).toInt()
-                                    viewModel.showVolumeHud(pct)
+                                DragAxis.VERTICAL_LEFT_BRIGHTNESS -> {
+                                    change.consume()
+                                    val deltaRatio = -dy / size.height.toFloat()
+                                    currentBrightness = (currentBrightness + deltaRatio).coerceIn(0.05f, 1f)
+                                    activity?.window?.let { win ->
+                                        win.attributes = win.attributes.apply { screenBrightness = currentBrightness }
+                                    }
+                                    viewModel.showBrightnessHud((currentBrightness * 100).toInt())
                                 }
+                                DragAxis.VERTICAL_RIGHT_VOLUME -> {
+                                    change.consume()
+                                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    val step = if (dy < 0) 1 else -1
+                                    if (abs(dy) > 12f) {
+                                        val newVol = (curVol + step).coerceIn(0, maxVol)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
+                                        val pct = ((newVol.toFloat() / maxVol.coerceAtLeast(1)) * 100).toInt()
+                                        viewModel.showVolumeHud(pct)
+                                    }
+                                }
+                                DragAxis.NONE -> Unit
                             }
                         }
-                    }
-                }
-                .pointerInput(state.isLocked, state.gesturesEnabled, state.swipeSeekSec, zoomScale) {
-                    if (!state.isLocked && state.gesturesEnabled && zoomScale <= 1.05f) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { swipeSeekAccum = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                swipeSeekAccum += dragAmount
-                                val threshold = size.width * 0.14f
-                                if (abs(swipeSeekAccum) >= threshold) {
-                                    val forward = swipeSeekAccum > 0f
-                                    val deltaMs = state.swipeSeekSec * 1000L * if (forward) 1 else -1
-                                    val hud = if (forward) "⏩ +${state.swipeSeekSec}s" else "⏪ -${state.swipeSeekSec}s"
-                                    viewModel.seekBy(deltaMs, hud)
-                                    swipeSeekAccum = 0f
-                                }
-                            }
-                        )
                     }
                 }
         )
