@@ -24,6 +24,7 @@ import com.medio.player.player.HevcSoftwareSupport
 import com.medio.player.player.PlaybackInterruptionHandler
 import com.medio.player.ui.screens.player.DoubleTapZone
 import com.medio.player.ui.screens.player.DragAxis
+import com.medio.player.ui.screens.player.KeepScreenOnPolicy
 import com.medio.player.ui.screens.player.PipActionPlanner
 import com.medio.player.ui.screens.player.PipActionState
 import com.medio.player.ui.screens.player.PipActionType
@@ -434,5 +435,13 @@ class MedioCoreUnitTest {
         val analyticsListenerField = vmClass.getDeclaredField("analyticsListener")
         assertEquals(androidx.media3.common.Player.Listener::class.java, playerListenerField.type)
         assertTrue(androidx.media3.exoplayer.analytics.AnalyticsListener::class.java.isAssignableFrom(analyticsListenerField.type))
+    }
+
+    @Test
+    fun keepScreenOnPolicy_enablesOnlyWhenVisibleAndActivelyPlaying() {
+        assertTrue(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = true, isPlaying = true))
+        assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = true, isPlaying = false))
+        assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = false, isPlaying = true))
+        assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = false, isPlaying = false))
     }
 }

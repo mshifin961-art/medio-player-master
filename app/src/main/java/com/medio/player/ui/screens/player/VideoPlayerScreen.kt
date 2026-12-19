@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
 import android.util.TypedValue
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -253,6 +254,8 @@ fun VideoPlayerScreen(
         }
     }
 
+    var isHostVisible by remember { mutableStateOf(true) }
+
     DisposableEffect(activity, view) {
         val window = activity?.window
         val insetsController = if (window != null) WindowCompat.getInsetsController(window, view) else null
@@ -269,13 +272,20 @@ fun VideoPlayerScreen(
 
         val lifecycleOwner = activity as? LifecycleOwner
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                enterImmersiveMode()
+            when (event) {
+                Lifecycle.Event.ON_START -> isHostVisible = true
+                Lifecycle.Event.ON_RESUME -> {
+                    isHostVisible = true
+                    enterImmersiveMode()
+                }
+                Lifecycle.Event.ON_STOP -> isHostVisible = false
+                else -> Unit
             }
         }
         lifecycleOwner?.lifecycle?.addObserver(lifecycleObserver)
 
         onDispose {
+            isHostVisible = false
             lifecycleOwner?.lifecycle?.removeObserver(lifecycleObserver)
             insetsController?.apply {
                 show(WindowInsetsCompat.Type.systemBars())
@@ -285,6 +295,24 @@ fun VideoPlayerScreen(
             }
             viewModel.saveHistory()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    DisposableEffect(activity, isHostVisible, state.isPlaying) {
+        val window = activity?.window
+        val keepOn = KeepScreenOnPolicy.shouldKeepScreenOn(
+            isScreenVisible = isHostVisible,
+            isPlaying = state.isPlaying
+        )
+        if (window != null) {
+            if (keepOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -298,7 +326,6 @@ fun VideoPlayerScreen(
                 PlayerView(ctx).apply {
                     player = viewModel.exoPlayer
                     useController = false
-                    keepScreenOn = true
                 }
             },
             update = { view ->
