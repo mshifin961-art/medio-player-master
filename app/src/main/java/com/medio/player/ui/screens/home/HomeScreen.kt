@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -73,6 +74,7 @@ fun HomeScreen(
     onHistoryClick: () -> Unit,
     onPlaylistsClick: () -> Unit,
     onEqualizerClick: () -> Unit,
+    onStreamClick: () -> Unit,
     onPlayVideo: (uri: String, title: String?) -> Unit,
     onOpenNowPlaying: () -> Unit,
     bottomPadding: PaddingValues,
@@ -120,6 +122,9 @@ fun HomeScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = onStreamClick) {
+                    Icon(Icons.Rounded.LiveTv, contentDescription = "Stream", tint = colors.primaryAccent)
+                }
                 IconButton(onClick = onSearchClick) {
                     Icon(Icons.Rounded.Search, contentDescription = "Search", tint = colors.textPrimary)
                 }
@@ -260,6 +265,15 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                QuickAccessTile(
+                    title = "Network Stream",
+                    subtitle = "HLS, DASH, RTSP & M3U playlists",
+                    icon = Icons.Rounded.LiveTv,
+                    accent = colors.primaryAccent,
+                    onClick = onStreamClick,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 

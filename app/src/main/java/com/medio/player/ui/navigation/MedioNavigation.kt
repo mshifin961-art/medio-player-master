@@ -62,6 +62,8 @@ import com.medio.player.ui.screens.onboarding.OnboardingScreen
 import com.medio.player.ui.screens.player.NowPlayingScreen
 import com.medio.player.ui.screens.player.VideoPlayerScreen
 import com.medio.player.ui.screens.settings.SettingsScreen
+import com.medio.player.ui.screens.stream.M3uChannelListScreen
+import com.medio.player.ui.screens.stream.StreamScreen
 import com.medio.player.ui.theme.LocalMedioColors
 
 sealed class MedioScreen(val route: String, val label: String = "", val icon: ImageVector? = null) {
@@ -79,6 +81,11 @@ sealed class MedioScreen(val route: String, val label: String = "", val icon: Im
     data object Equalizer : MedioScreen("equalizer")
     data object Queue : MedioScreen("queue")
     data object NowPlaying : MedioScreen("now_playing")
+    data object Stream : MedioScreen("stream")
+
+    data object M3uChannels : MedioScreen("m3u_channels/{url}") {
+        fun createRoute(url: String): String = "m3u_channels/${Uri.encode(url)}"
+    }
 
     data object VideoPlayer : MedioScreen("video_player/{uri}?title={title}") {
         fun createRoute(uri: String, title: String?): String =
@@ -227,6 +234,7 @@ fun MedioAppContent(
                         onHistoryClick = { navController.navigate(MedioScreen.History.route) },
                         onPlaylistsClick = { navController.navigate(MedioScreen.Playlists.route) },
                         onEqualizerClick = { navController.navigate(MedioScreen.Equalizer.route) },
+                        onStreamClick = { navController.navigate(MedioScreen.Stream.route) },
                         onPlayVideo = { uri, title -> navController.navigate(MedioScreen.VideoPlayer.createRoute(uri, title)) },
                         onOpenNowPlaying = { navController.navigate(MedioScreen.NowPlaying.route) },
                         bottomPadding = innerPadding
@@ -309,6 +317,32 @@ fun MedioAppContent(
                         onBack = { navController.popBackStack() },
                         onPlayVideo = { uri, title -> navController.navigate(MedioScreen.VideoPlayer.createRoute(uri, title)) },
                         onOpenNowPlaying = { navController.navigate(MedioScreen.NowPlaying.route) }
+                    )
+                }
+
+                composable(MedioScreen.Stream.route) {
+                    StreamScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlayStream = { url, title ->
+                            navController.navigate(MedioScreen.VideoPlayer.createRoute(url, title))
+                        },
+                        onOpenM3uPlaylist = { url ->
+                            navController.navigate(MedioScreen.M3uChannels.createRoute(url))
+                        }
+                    )
+                }
+
+                composable(
+                    route = MedioScreen.M3uChannels.route,
+                    arguments = listOf(navArgument("url") { type = NavType.StringType })
+                ) { entry ->
+                    val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
+                    M3uChannelListScreen(
+                        playlistUrl = url,
+                        onBack = { navController.popBackStack() },
+                        onChannelSelected = { streamUrl, title ->
+                            navController.navigate(MedioScreen.VideoPlayer.createRoute(streamUrl, title))
+                        }
                     )
                 }
 

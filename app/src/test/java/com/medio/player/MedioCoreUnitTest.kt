@@ -8,10 +8,18 @@ import com.medio.player.core.model.PlaybackHistory
 import com.medio.player.core.utils.FormatUtils
 import com.medio.player.core.utils.LrcParser
 import com.medio.player.core.utils.SubtitleSyncUtils
+import androidx.compose.ui.geometry.Offset
+import androidx.media3.common.MimeTypes
+import com.medio.player.core.stream.M3uPlaylistParser
+import com.medio.player.core.stream.StreamType
+import com.medio.player.core.stream.StreamUrlAnalyzer
 import com.medio.player.player.AudioEffectsController
 import com.medio.player.player.AudioEnhancementDetector
 import com.medio.player.player.AudioEnhancementStatus
 import com.medio.player.player.PlaybackInterruptionHandler
+import com.medio.player.ui.screens.player.DoubleTapZone
+import com.medio.player.ui.screens.player.DragAxis
+import com.medio.player.ui.screens.player.VideoGestureMath
 import com.medio.player.ui.screens.player.ZoomResetState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -205,5 +213,92 @@ class MedioCoreUnitTest {
             AudioEnhancementStatus.NOT_AVAILABLE,
             AudioEnhancementDetector.classify(emptyList(), spatializerAvailable = false)
         )
+    }
+
+    @Test
+    fun videoGestureMath_supportsZoomedDoubleTapSeekPanAndAxisDisambiguation() {
+        // Double-tap 3-zone classification works identically at 1x and zoomed
+        assertEquals(DoubleTapZone.LEFT_SKIP_BACK, VideoGestureMath.classifyDoubleTapZone(100f, 1080f))
+        assertEquals(DoubleTapZone.CENTER_ZOOM_TOGGLE, VideoGestureMath.classifyDoubleTapZone(540f, 1080f))
+        assertEquals(DoubleTapZone.RIGHT_SKIP_FORWARD, VideoGestureMath.classifyDoubleTapZone(950f, 1080f))
+
+        // Center double-tap toggles between 1x and 2x, or resets from 3x to 1x
+        assertEquals(2f, VideoGestureMath.toggleCenterZoom(1f), 0.001f)
+        assertEquals(1f, VideoGestureMath.toggleCenterZoom(2.5f), 0.001f)
+
+        // Pinch zoom clamping (1x..4x)
+        assertEquals(1f, VideoGestureMath.clampZoomScale(0.7f), 0.001f)
+        assertEquals(1f, VideoGestureMath.clampZoomScale(1.01f), 0.001f)
+        assertEquals(2.5f, VideoGestureMath.clampZoomScale(2.5f), 0.001f)
+        assertEquals(4f, VideoGestureMath.clampZoomScale(6.0f), 0.001f)
+
+        // Bounded pan clamping while zoomed
+        val pan = VideoGestureMath.clampPanOffset(
+            currentOffset = Offset(0f, 0f),
+            panDelta = Offset(9999f, -9999f),
+            zoomScale = 2f,
+            viewportWidth = 1000f,
+            viewportHeight = 500f
+        )
+        assertEquals(500f, pan.x, 0.001f)
+        assertEquals(-250f, pan.y, 0.001f)
+        assertEquals(Offset.Zero, VideoGestureMath.clampPanOffset(pan, Offset(10f, 10f), 1f, 1000f, 500f))
+
+        // Axis disambiguation avoids conflicts between horizontal seek and vertical brightness/volume
+        assertEquals(DragAxis.NONE, VideoGestureMath.classifyDragAxis(4f, 3f, 200f, 1080f, touchSlop = 16f))
+        assertEquals(DragAxis.HORIZONTAL_SEEK, VideoGestureMath.classifyDragAxis(45f, 10f, 200f, 1080f, touchSlop = 16f))
+        assertEquals(DragAxis.VERTICAL_LEFT_BRIGHTNESS, VideoGestureMath.classifyDragAxis(5f, 40f, 200f, 1080f, touchSlop = 16f))
+        assertEquals(DragAxis.VERTICAL_RIGHT_VOLUME, VideoGestureMath.classifyDragAxis(5f, -40f, 900f, 1080f, touchSlop = 16f))
+    }
+
+    @Test
+    fun streamUrlAnalyzer_detectsHlsDashRtspM3uAndInvalidUrls() {
+        assertEquals(StreamType.HLS, StreamUrlAnalyzer.analyze("https://example.com/live/index.m3u8"))
+        assertEquals(MimeTypes.APPLICATION_M3U8, StreamUrlAnalyzer.mimeTypeFor(StreamType.HLS))
+
+        assertEquals(StreamType.DASH, StreamUrlAnalyzer.analyze("https://example.com/vod/manifest.mpd"))
+        assertEquals(MimeTypes.APPLICATION_MPD, StreamUrlAnalyzer.mimeTypeFor(StreamType.DASH))
+
+        assertEquals(StreamType.RTSP, StreamUrlAnalyzer.analyze("rtsp://cam.example.com:554/stream1"))
+        assertEquals(MimeTypes.APPLICATION_RTSP, StreamUrlAnalyzer.mimeTypeFor(StreamType.RTSP))
+
+        assertEquals(StreamType.M3U_PLAYLIST, StreamUrlAnalyzer.analyze("https://example.com/channels.m3u"))
+        assertEquals(StreamType.DIRECT, StreamUrlAnalyzer.analyze("https://example.com/video.mp4"))
+
+        assertEquals(StreamType.INVALID, StreamUrlAnalyzer.analyze(""))
+        assertEquals(StreamType.INVALID, StreamUrlAnalyzer.analyze("not a url"))
+        assertEquals(StreamType.INVALID, StreamUrlAnalyzer.analyze("ftp://example.com/file.mp4"))
+    }
+
+    @Test
+    fun m3uPlaylistParser_parsesChannelsHandlesEmptyMalformedAndNetworkFailure() {
+        assertTrue(M3uPlaylistParser.parse("").isEmpty())
+        assertTrue(M3uPlaylistParser.parse("#EXTM3U\n#EXTINF:-1,Broken\nnot-a-valid-url").isEmpty())
+
+        val playlist = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="ch1" tvg-logo="https://img/1.png" group-title="News",News HD
+            #EXTVLCOPT:http-user-agent=CustomAgent/1.0
+            #EXTVLCOPT:http-referrer=https://ref.example.com
+            https://cdn.example.com/news/index.m3u8
+            #EXTINF:-1,Sports Stream
+            rtsp://sports.example.com/live
+        """.trimIndent()
+
+        val channels = M3uPlaylistParser.parse(playlist)
+        assertEquals(2, channels.size)
+        assertEquals("News HD", channels[0].name)
+        assertEquals("News", channels[0].group)
+        assertEquals("ch1", channels[0].tvgId)
+        assertEquals("CustomAgent/1.0", channels[0].userAgent)
+        assertEquals("https://ref.example.com", channels[0].referer)
+        assertEquals("Sports Stream", channels[1].name)
+
+        // Network failure & invalid playlist URL throw cleanly without crashing
+        val invalidResult = runCatching { M3uPlaylistParser.downloadAndParse("invalid://bad") }
+        assertTrue(invalidResult.isFailure)
+
+        val unreachableResult = runCatching { M3uPlaylistParser.downloadAndParse("http://127.0.0.1:1/playlist.m3u") }
+        assertTrue(unreachableResult.isFailure)
     }
 }

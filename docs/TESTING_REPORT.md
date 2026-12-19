@@ -2,8 +2,8 @@
 
 ## 1. Unit Tests (`:app:testDebugUnitTest`)
 - **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 10 tests
-- **Passed**: 10
+- **Executed**: 13 tests
+- **Passed**: 13
 - **Failed / Skipped / Errors**: 0
 - **Test Cases**:
   1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
@@ -16,12 +16,15 @@
   8. `playbackInterruptionHandler_pausesOnCallAndDoesNotAutoResume` — PASS
   9. `zoomResetState_handlesVisibilityAutoHideReappearAndReset` — PASS
   10. `audioEnhancementDetector_classifiesSupportedAndUnsupportedDevices` — PASS
+  11. `videoGestureMath_supportsZoomedDoubleTapSeekPanAndAxisDisambiguation` — PASS
+  12. `streamUrlAnalyzer_detectsHlsDashRtspM3uAndInvalidUrls` — PASS
+  13. `m3uPlaylistParser_parsesChannelsHandlesEmptyMalformedAndNetworkFailure` — PASS
 
 ## 2. Build & APK Verification (`:app:assembleDebug`)
 - **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
-- **Result**: `BUILD SUCCESSFUL in 6m 17s`
+- **Result**: `BUILD SUCCESSFUL in 10m 23s`
 - **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
-- **APK Size**: 28,833,383 bytes (~27.50 MB)
+- **APK Size**: 28,914,504 bytes (~27.58 MB)
 - **Native Libraries Verified**: `libffmpegJNI.so`, `libdatastore_shared_counter.so`
 
 ## 3. Physical Device Verification (`adb devices`)
