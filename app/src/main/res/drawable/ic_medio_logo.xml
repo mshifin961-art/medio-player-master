@@ -4,10 +4,30 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Outer subtle emblem ring inside adaptive safe zone -->
     <path
-        android:fillColor="#00E5FF"
-        android:pathData="M34,28 L34,80 L80,54 Z" />
+        android:fillColor="#131C2E"
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="2.2"
+        android:strokeColor="#2200E5FF"
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
+
+    <!-- Three rhythmic equalizer bars forming the left acoustic spine -->
     <path
         android:fillColor="#FF7A59"
-        android:pathData="M24,34 L29,34 L29,74 L24,74 Z" />
+        android:pathData="M31,47 C31,45.3 32.3,44 34,44 C35.7,44 37,45.3 37,47 L37,61 C37,62.7 35.7,64 34,64 C32.3,64 31,62.7 31,61 Z" />
+    <path
+        android:fillColor="#FF9678"
+        android:pathData="M40,38 C40,36.3 41.3,35 43,35 C44.7,35 46,36.3 46,38 L46,70 C46,71.7 44.7,73 43,73 C41.3,73 40,71.7 40,70 Z" />
+
+    <!-- Precision rounded Play prism -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M51,37.5 C51,34.8 54,33.2 56.3,34.6 L78.8,48.6 C81,50 81,53.2 78.8,54.6 L56.3,68.6 C54,70 51,68.4 51,65.7 Z" />
+    <!-- Inner specular highlight facet -->
+    <path
+        android:fillColor="#66FFFFFF"
+        android:pathData="M55,41.5 L69.5,50.5 L55,54.5 Z" />
 </vector>

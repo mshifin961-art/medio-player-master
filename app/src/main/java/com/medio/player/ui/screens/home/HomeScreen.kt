@@ -2,6 +2,7 @@ package com.medio.player.ui.screens.home
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.medio.player.core.model.MediaItem
@@ -98,30 +100,64 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MedioLogoMark(size = 28.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "MEDIO",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = colors.textPrimary
-                )
-                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.primaryAccent.copy(alpha = 0.16f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.primaryAccent.copy(alpha = 0.16f),
+                                    colors.secondaryAccent.copy(alpha = 0.12f)
+                                )
+                            )
+                        )
+                        .border(1.dp, colors.primaryAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
+                    MedioLogoMark(size = 24.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "MEDIO",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.4.sp
+                            ),
+                            color = colors.textPrimary,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.primaryAccent.copy(alpha = 0.14f))
+                                .border(1.dp, colors.primaryAccent.copy(alpha = 0.30f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "V2",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = colors.primaryAccent
+                            )
+                        }
+                    }
                     Text(
-                        text = "V2",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.primaryAccent
+                        text = "AUDIO & VIDEO PLAYER",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                        color = colors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 IconButton(onClick = onStreamClick) {
                     Icon(Icons.Rounded.LiveTv, contentDescription = "Stream", tint = colors.primaryAccent)
                 }

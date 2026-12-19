@@ -1,20 +1,15 @@
 # MEDIO Player V2 — Final Testing Report
 
-## 1. Screen-Awake Behavior (`WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON`)
-- **Implementation**: Added `KeepScreenOnPolicy` (`ScreenAwakePolicy.kt`) and a lifecycle-aware `DisposableEffect` in `VideoPlayerScreen.kt` that tracks `ON_START` / `ON_RESUME` / `ON_STOP` visibility (`isHostVisible`) and `state.isPlaying`.
-- **Behavior**:
-  - Adds `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` on `activity.window` only when `VideoPlayerScreen` is visible and video playback is actively playing.
-  - Clears `FLAG_KEEP_SCREEN_ON` immediately when paused, when playback ends, when navigating away (`ON_STOP`), or on `onDispose`.
-  - Applies uniformly to internal library playback, Telegram `Open With` / external app intents (`ExternalPlayerActivity`), local videos, and network streams without affecting audio-only playback or adding wake-lock permissions.
+## 1. Branding, Home Header, MiniPlayer Stop & About Screen
+- **App Logo & Adaptive Icon**: Redesigned `ic_medio_logo.xml`, `ic_launcher_background` (`colors.xml`), and `MedioLogoMark` (`MedioComponents.kt`) with a custom rounded equalizer-bar + play-prism emblem suitable for light/dark themes and Android adaptive icon masks.
+- **Home Screen Header**: Upgraded `HomeScreen.kt` header with an emblem container, bold `MEDIO` typography, subtle `V2` badge, and `AUDIO & VIDEO PLAYER` sub-label.
+- **MiniPlayer Stop/Close**: Added a trailing `Close` (`Stop playback`) button to `MiniPlayerBar` (`MedioComponents.kt`) wired via `MainViewModel.stopPlayback()` -> `AudioPlaybackManager.stop()`, which persists progress, stops & clears `MediaController` items (synchronizing `MediaSessionService` & notification controls), and resets queue/track state.
+- **Settings → About MEDIO**: Made the `MEDIO Player V2` card clickable in `SettingsScreen.kt`, navigating to `AboutScreen.kt` (`MedioScreen.About`) with dynamic `BuildConfig.VERSION_NAME` / `BuildConfig.VERSION_CODE`, `Developed by Shifin` (2026), and an accurate list of genuinely implemented features.
 
-## 2. Confirmed Crash Fix (`VideoPlayerViewModel.<init>` NullPointerException)
-- **Root Cause**: `_exoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)` ran as a property initializer before `analyticsListener` and `playerListener` were initialized.
-- **Exact Fix**: Converted `_exoPlayer` to `lateinit var` and initialized it inside the `init` block placed *after* `analyticsListener` and `playerListener`.
-
-## 3. Unit Tests (`:app:testDebugUnitTest`)
+## 2. Unit Tests (`:app:testDebugUnitTest`)
 - **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 17 tests
-- **Passed**: 17
+- **Executed**: 18 tests
+- **Passed**: 18
 - **Failed / Skipped / Errors**: 0
 - **Test Cases**:
   1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
@@ -34,12 +29,13 @@
   15. `hevcDecoderPolicy_handlesHardwareFallbackLowRamAndNonHevc` — PASS
   16. `videoPlayerViewModel_listenerFieldsAreNonNullAndInitializedBeforePlayer` — PASS
   17. `keepScreenOnPolicy_enablesOnlyWhenVisibleAndActivelyPlaying` — PASS
+  18. `aboutCatalog_containsAccurateMetadataDynamicVersionAndOnlyImplementedFeatures` — PASS
 
-## 4. Build & APK Verification (`:app:assembleDebug`)
+## 3. Build & APK Verification (`:app:assembleDebug`)
 - **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
-- **Result**: `BUILD SUCCESSFUL in 8m 11s`
+- **Result**: `BUILD SUCCESSFUL in 8m 41s`
 - **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
-- **APK Size**: 29,501,463 bytes (~28.13 MB)
+- **APK Size**: 28,989,511 bytes (~27.65 MB)
 
-## 5. Physical Device Verification (`adb devices`)
-- `adb devices` showed **0 attached devices**; therefore, on-device screen-timeout verification for Telegram `Open With` and local playback could not be executed in this environment and remains pending real-device testing.
+## 4. Physical Device Verification (`adb devices`)
+- `adb devices` showed **0 attached devices**; therefore, on-device visual verification of the adaptive launcher icon, Home header, MiniPlayer stop action, and About MEDIO screen could not be executed in this environment and remains pending real-device testing.

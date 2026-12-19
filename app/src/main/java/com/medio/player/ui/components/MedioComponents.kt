@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -85,20 +86,39 @@ fun MedioLogoMark(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        // Left vertical accent bar
-        drawRect(
+
+        // Left rhythmic equalizer bar (outer)
+        drawRoundRect(
             color = colors.secondaryAccent,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.2f),
-            size = androidx.compose.ui.geometry.Size(w * 0.12f, h * 0.6f)
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.30f),
+            size = androidx.compose.ui.geometry.Size(w * 0.13f, h * 0.40f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.065f, w * 0.065f)
         )
-        // Play triangle
-        val path = Path().apply {
-            moveTo(w * 0.34f, h * 0.15f)
-            lineTo(w * 0.88f, h * 0.5f)
-            lineTo(w * 0.34f, h * 0.85f)
+        // Left rhythmic equalizer bar (tall inner)
+        drawRoundRect(
+            color = colors.secondaryAccent.copy(alpha = 0.85f),
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.25f, h * 0.16f),
+            size = androidx.compose.ui.geometry.Size(w * 0.13f, h * 0.68f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.065f, w * 0.065f)
+        )
+
+        // Play prism
+        val playPath = Path().apply {
+            moveTo(w * 0.45f, h * 0.16f)
+            lineTo(w * 0.94f, h * 0.50f)
+            lineTo(w * 0.45f, h * 0.84f)
             close()
         }
-        drawPath(path = path, color = colors.primaryAccent)
+        drawPath(path = playPath, color = colors.primaryAccent)
+
+        // Subtle acoustic highlight facet
+        val facetPath = Path().apply {
+            moveTo(w * 0.52f, h * 0.28f)
+            lineTo(w * 0.78f, h * 0.47f)
+            lineTo(w * 0.52f, h * 0.55f)
+            close()
+        }
+        drawPath(path = facetPath, color = Color.White.copy(alpha = 0.32f))
     }
 }
 
@@ -111,6 +131,7 @@ fun MiniPlayerBar(
     onSkipPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMedioColors.current
@@ -194,6 +215,14 @@ fun MiniPlayerBar(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
                         tint = colors.textPrimary
+                    )
+                }
+                IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Stop playback",
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

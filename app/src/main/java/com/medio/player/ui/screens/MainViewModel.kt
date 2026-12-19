@@ -59,4 +59,5 @@ class MainViewModel @Inject constructor(
     fun togglePlayPause() = audioPlaybackManager.togglePlayPause()
     fun skipNext() = audioPlaybackManager.skipNext()
     fun skipPrevious() = audioPlaybackManager.skipPrevious()
+    fun stopPlayback() = audioPlaybackManager.stop()
 }

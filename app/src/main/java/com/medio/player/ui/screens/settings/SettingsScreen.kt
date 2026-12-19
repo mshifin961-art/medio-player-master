@@ -48,11 +48,13 @@ import com.medio.player.BuildConfig
 import com.medio.player.core.model.AccentColorOption
 import com.medio.player.core.model.ThemeMode
 import com.medio.player.ui.components.GlassCard
+import com.medio.player.ui.components.MedioLogoMark
 import com.medio.player.ui.theme.LocalMedioColors
 
 @Composable
 fun SettingsScreen(
     onOpenEqualizer: () -> Unit,
+    onOpenAbout: () -> Unit,
     bottomPadding: PaddingValues,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -271,14 +273,26 @@ fun SettingsScreen(
         // About
         item {
             SectionTitle("About")
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.primaryAccent)
+            GlassCard(modifier = Modifier.fillMaxWidth(), onClick = onOpenAbout) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MedioLogoMark(size = 28.dp)
                     Spacer(Modifier.width(14.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("MEDIO Player V2", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                        Text("Version ${BuildConfig.VERSION_NAME} • Next-Gen Media Engine", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                        Text(
+                            "Version ${BuildConfig.VERSION_NAME} • Features & Developer Info",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textTertiary
+                        )
                     }
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Open About MEDIO",
+                        tint = colors.textTertiary
+                    )
                 }
             }
         }

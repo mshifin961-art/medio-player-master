@@ -32,6 +32,7 @@ import com.medio.player.ui.screens.player.PipCommandCallbacks
 import com.medio.player.ui.screens.player.PipCommandDispatcher
 import com.medio.player.ui.screens.player.VideoGestureMath
 import com.medio.player.ui.screens.player.ZoomResetState
+import com.medio.player.ui.screens.settings.AboutCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -443,5 +444,21 @@ class MedioCoreUnitTest {
         assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = true, isPlaying = false))
         assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = false, isPlaying = true))
         assertFalse(KeepScreenOnPolicy.shouldKeepScreenOn(isScreenVisible = false, isPlaying = false))
+    }
+
+    @Test
+    fun aboutCatalog_containsAccurateMetadataDynamicVersionAndOnlyImplementedFeatures() {
+        assertEquals("MEDIO Player V2", AboutCatalog.APP_NAME)
+        assertEquals("Shifin", AboutCatalog.DEVELOPER)
+        assertEquals("2026", AboutCatalog.CREATED_YEAR)
+        val versionLabel = AboutCatalog.formatVersionLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        assertTrue(versionLabel.contains(BuildConfig.VERSION_NAME))
+        assertTrue(versionLabel.contains(BuildConfig.VERSION_CODE.toString()))
+
+        val allTitles = AboutCatalog.featureGroups.flatMap { it.items }.map { it.title.lowercase() }
+        val allDetails = AboutCatalog.featureGroups.flatMap { it.items }.map { it.detail.lowercase() }
+        assertTrue(allTitles.isNotEmpty())
+        // Audio delay is not implemented in VideoPlayerViewModel; ensure About does not advertise it
+        assertFalse((allTitles + allDetails).any { it.contains("audio delay") })
     }
 }

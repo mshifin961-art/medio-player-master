@@ -479,8 +479,12 @@ class AudioPlaybackManager @Inject constructor(
     fun stop() {
         persistCurrentTrackProgress()
         mediaController?.stop()
+        mediaController?.clearMediaItems()
         _isPlaying.value = false
         _currentTrack.value = null
+        _queue.value = emptyList()
+        _currentPosition.value = 0L
+        _duration.value = 0L
         stopProgressUpdates()
     }
 

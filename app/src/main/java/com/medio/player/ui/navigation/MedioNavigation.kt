@@ -61,6 +61,7 @@ import com.medio.player.ui.screens.library.VideoLibraryScreen
 import com.medio.player.ui.screens.onboarding.OnboardingScreen
 import com.medio.player.ui.screens.player.NowPlayingScreen
 import com.medio.player.ui.screens.player.VideoPlayerScreen
+import com.medio.player.ui.screens.settings.AboutScreen
 import com.medio.player.ui.screens.settings.SettingsScreen
 import com.medio.player.ui.screens.stream.M3uChannelListScreen
 import com.medio.player.ui.screens.stream.StreamScreen
@@ -82,6 +83,7 @@ sealed class MedioScreen(val route: String, val label: String = "", val icon: Im
     data object Queue : MedioScreen("queue")
     data object NowPlaying : MedioScreen("now_playing")
     data object Stream : MedioScreen("stream")
+    data object About : MedioScreen("about")
 
     data object M3uChannels : MedioScreen("m3u_channels/{url}") {
         fun createRoute(url: String): String = "m3u_channels/${Uri.encode(url)}"
@@ -150,7 +152,8 @@ fun MedioAppContent(
                             onClick = { navController.navigate(MedioScreen.NowPlaying.route) },
                             onSkipPrevious = { mainViewModel.skipPrevious() },
                             onTogglePlayPause = { mainViewModel.togglePlayPause() },
-                            onSkipNext = { mainViewModel.skipNext() }
+                            onSkipNext = { mainViewModel.skipNext() },
+                            onStop = { mainViewModel.stopPlayback() }
                         )
                     }
 
@@ -270,8 +273,13 @@ fun MedioAppContent(
                 composable(MedioScreen.Settings.route) {
                     SettingsScreen(
                         onOpenEqualizer = { navController.navigate(MedioScreen.Equalizer.route) },
+                        onOpenAbout = { navController.navigate(MedioScreen.About.route) },
                         bottomPadding = innerPadding
                     )
+                }
+
+                composable(MedioScreen.About.route) {
+                    AboutScreen(onBack = { navController.popBackStack() })
                 }
 
                 composable(MedioScreen.NowPlaying.route) {
