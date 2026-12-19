@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.medio.player.core.model.MediaItem
 import com.medio.player.core.utils.FormatUtils
+import com.medio.player.player.VideoDecoderDiagnostics
 import com.medio.player.ui.theme.LocalMedioColors
 
 @Composable
@@ -288,6 +289,7 @@ fun ErrorStateView(
 @Composable
 fun MediaInfoSheet(
     item: MediaItem,
+    decoderDiagnostics: VideoDecoderDiagnostics? = null,
     onDismiss: () -> Unit
 ) {
     val colors = LocalMedioColors.current
@@ -323,6 +325,16 @@ fun MediaInfoSheet(
             InfoRow("Size", FormatUtils.formatFileSize(item.size))
             item.mimeType?.let { InfoRow("Format", it) }
             item.resolutionLabel?.let { InfoRow("Resolution", "$it (${item.width} × ${item.height})") }
+            decoderDiagnostics?.let { diag ->
+                InfoRow("Video Codec", diag.videoCodec)
+                InfoRow("Active Decoder", diag.activeDecoderName)
+                diag.isHardwareAccelerated?.let { isHw ->
+                    InfoRow("Decoding Mode", if (isHw) "Hardware" else "Software")
+                }
+                InfoRow("Decoder Fallback", diag.fallbackStatus)
+                diag.resolution?.let { InfoRow("Stream Resolution", it) }
+                diag.warningMessage?.let { InfoRow("Compatibility Notice", it) }
+            }
             item.bucketDisplayName?.let { InfoRow("Folder", it) }
             item.relativePath?.let { InfoRow("Path", it) }
             Spacer(Modifier.height(24.dp))

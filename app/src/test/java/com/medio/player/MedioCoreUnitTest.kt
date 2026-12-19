@@ -16,9 +16,19 @@ import com.medio.player.core.stream.StreamUrlAnalyzer
 import com.medio.player.player.AudioEffectsController
 import com.medio.player.player.AudioEnhancementDetector
 import com.medio.player.player.AudioEnhancementStatus
+import com.medio.player.player.DeviceMemoryProfile
+import com.medio.player.player.HevcDecoderPolicy
+import com.medio.player.player.HevcDecodingMode
+import com.medio.player.player.HevcHardwareCapability
+import com.medio.player.player.HevcSoftwareSupport
 import com.medio.player.player.PlaybackInterruptionHandler
 import com.medio.player.ui.screens.player.DoubleTapZone
 import com.medio.player.ui.screens.player.DragAxis
+import com.medio.player.ui.screens.player.PipActionPlanner
+import com.medio.player.ui.screens.player.PipActionState
+import com.medio.player.ui.screens.player.PipActionType
+import com.medio.player.ui.screens.player.PipCommandCallbacks
+import com.medio.player.ui.screens.player.PipCommandDispatcher
 import com.medio.player.ui.screens.player.VideoGestureMath
 import com.medio.player.ui.screens.player.ZoomResetState
 import org.junit.Assert.assertEquals
@@ -300,5 +310,120 @@ class MedioCoreUnitTest {
 
         val unreachableResult = runCatching { M3uPlaylistParser.downloadAndParse("http://127.0.0.1:1/playlist.m3u") }
         assertTrue(unreachableResult.isFailure)
+    }
+
+    @Test
+    fun pipActionPlannerAndDispatcher_handlesPlayPausePrevNextUnsupportedAndDuplicates() {
+        // Single video (no queue neighbors): uses SeekBack, PlayPause, SeekForward
+        val singleState = PipActionState(isPlaying = true, hasPreviousVideo = false, hasNextVideo = false, seekSeconds = 10)
+        assertEquals(
+            listOf(PipActionType.SEEK_BACK, PipActionType.PLAY_PAUSE, PipActionType.SEEK_FORWARD),
+            PipActionPlanner.planActions(singleState, maxActions = 3)
+        )
+
+        // Queue video: includes Previous and Next
+        val queueState = PipActionState(isPlaying = false, hasPreviousVideo = true, hasNextVideo = true, seekSeconds = 10)
+        assertEquals(
+            listOf(PipActionType.PREVIOUS, PipActionType.PLAY_PAUSE, PipActionType.NEXT),
+            PipActionPlanner.planActions(queueState, maxActions = 3)
+        )
+        assertEquals(listOf(PipActionType.PLAY_PAUSE), PipActionPlanner.planActions(queueState, maxActions = 1))
+
+        var fakeClockMs = 1000L
+        var playPauseCount = 0
+        var prevCount = 0
+        var nextCount = 0
+        var lastSeekDelta = 0L
+
+        val callbacks = object : PipCommandCallbacks {
+            override fun onTogglePlayPause() { playPauseCount++ }
+            override fun onPrevious() { prevCount++ }
+            override fun onNext() { nextCount++ }
+            override fun onSeekBy(deltaMs: Long) { lastSeekDelta = deltaMs }
+        }
+        val dispatcher = PipCommandDispatcher(expectedSessionToken = "tok-1", minIntervalMs = 150L) { fakeClockMs }
+
+        // Play/Pause dispatch succeeds; immediate duplicate within 150ms is blocked
+        assertTrue(dispatcher.dispatch(PipActionType.PLAY_PAUSE.actionString, "tok-1", queueState, callbacks))
+        assertEquals(1, playPauseCount)
+        fakeClockMs += 50L
+        assertFalse(dispatcher.dispatch(PipActionType.PLAY_PAUSE.actionString, "tok-1", queueState, callbacks))
+        assertEquals(1, playPauseCount)
+
+        // Stale session token is rejected
+        fakeClockMs += 500L
+        assertFalse(dispatcher.dispatch(PipActionType.PLAY_PAUSE.actionString, "stale-token", queueState, callbacks))
+        assertEquals(1, playPauseCount)
+
+        // Previous / Next succeed when supported, and fail safely when unsupported
+        assertTrue(dispatcher.dispatch(PipActionType.PREVIOUS.actionString, "tok-1", queueState, callbacks))
+        assertTrue(dispatcher.dispatch(PipActionType.NEXT.actionString, "tok-1", queueState, callbacks))
+        assertEquals(1, prevCount)
+        assertEquals(1, nextCount)
+
+        assertFalse(dispatcher.dispatch(PipActionType.PREVIOUS.actionString, "tok-1", singleState, callbacks))
+        assertFalse(dispatcher.dispatch(PipActionType.NEXT.actionString, "tok-1", singleState, callbacks))
+        assertFalse(dispatcher.dispatch("com.medio.player.UNKNOWN", "tok-1", queueState, callbacks))
+
+        // Seek backward / forward dispatch
+        assertTrue(dispatcher.dispatch(PipActionType.SEEK_BACK.actionString, "tok-1", singleState, callbacks))
+        assertEquals(-10_000L, lastSeekDelta)
+        assertTrue(dispatcher.dispatch(PipActionType.SEEK_FORWARD.actionString, "tok-1", singleState, callbacks))
+        assertEquals(10_000L, lastSeekDelta)
+    }
+
+    @Test
+    fun hevcDecoderPolicy_handlesHardwareFallbackLowRamAndNonHevc() {
+        val hwCapable = HevcHardwareCapability(
+            hasHardwareDecoder = true,
+            hardwareDecoderName = "c2.qti.hevc.decoder",
+            maxWidth = 3840,
+            maxHeight = 2160,
+            supportsMainProfile = true,
+            supportsMain10Profile = false,
+            hasPlatformSoftwareDecoder = true
+        )
+        val noHw = HevcHardwareCapability(hasHardwareDecoder = false, hasPlatformSoftwareDecoder = true)
+        val swAvailable = HevcSoftwareSupport(ffmpegAvailable = true, ffmpegSupportsHevc = true, hasPlatformSoftwareDecoder = true)
+        val swUnavailable = HevcSoftwareSupport(ffmpegAvailable = false, ffmpegSupportsHevc = false, hasPlatformSoftwareDecoder = false)
+        val normalRam = DeviceMemoryProfile(totalRamMb = 6144L, isLowRamDevice = false)
+        val lowRam2Gb = DeviceMemoryProfile(totalRamMb = 2048L, isLowRamDevice = true)
+
+        // 1. Non-HEVC remains unchanged
+        val h264 = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H264, 1920, 1080, false, hwCapable, swAvailable, normalRam)
+        assertEquals(HevcDecodingMode.NON_HEVC, h264.mode)
+        assertFalse(h264.preferSoftwareVideo)
+
+        // 2. Hardware decoder available for 8-bit 1080p HEVC
+        val hwOk = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 1920, 1080, false, hwCapable, swAvailable, lowRam2Gb)
+        assertEquals(HevcDecodingMode.HARDWARE_FIRST, hwOk.mode)
+        assertFalse(hwOk.preferSoftwareVideo)
+        assertTrue(hwOk.useConservativeBuffering)
+
+        // 3. Hardware decoder unavailable -> Software fallback
+        val hwMissing = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 1920, 1080, false, noHw, swAvailable, normalRam)
+        assertEquals(HevcDecodingMode.SOFTWARE_FALLBACK, hwMissing.mode)
+        assertTrue(hwMissing.preferSoftwareVideo)
+
+        // 4. Unsupported 10-bit profile on 8-bit-only hardware -> Software fallback
+        val unsupported10Bit = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 1920, 1080, true, hwCapable, swAvailable, normalRam)
+        assertEquals(HevcDecodingMode.SOFTWARE_FALLBACK, unsupported10Bit.mode)
+        assertTrue(unsupported10Bit.preferSoftwareVideo)
+
+        // 5. Low-RAM 2GB device with 4K software fallback -> warns without crashing
+        val lowRam4kSw = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 3840, 2160, false, noHw, swAvailable, lowRam2Gb)
+        assertEquals(HevcDecodingMode.SOFTWARE_FALLBACK, lowRam4kSw.mode)
+        assertTrue(lowRam4kSw.lowRamWarning)
+        assertTrue(lowRam4kSw.useConservativeBuffering)
+
+        // 6. Fallback initialization failure or no SW decoder -> UNSUPPORTED (no infinite retry)
+        val swFailed = HevcDecoderPolicy.decide(
+            MimeTypes.VIDEO_H265, 1920, 1080, false, hwCapable, swAvailable, normalRam,
+            hardwareFailedPreviously = true, softwareFailedPreviously = true
+        )
+        assertEquals(HevcDecodingMode.UNSUPPORTED, swFailed.mode)
+
+        val nothingAvailable = HevcDecoderPolicy.decide(MimeTypes.VIDEO_H265, 1920, 1080, false, noHw, swUnavailable, normalRam)
+        assertEquals(HevcDecodingMode.UNSUPPORTED, nothingAvailable.mode)
     }
 }

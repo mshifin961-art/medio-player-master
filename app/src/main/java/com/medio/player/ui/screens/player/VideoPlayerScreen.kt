@@ -1,15 +1,20 @@
 package com.medio.player.ui.screens.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
-import android.util.Rational
 import android.util.TypedValue
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -168,16 +173,83 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(state.pipAutoEnter, state.isPlaying) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
+    val pipState = PipActionState(
+        isPlaying = state.isPlaying,
+        hasPreviousVideo = state.hasPreviousVideo,
+        hasNextVideo = state.hasNextVideo,
+        seekSeconds = state.doubleTapSeekSec
+    )
+    val latestPipState by rememberUpdatedState(pipState)
+    var isInPipMode by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                activity?.isInPictureInPictureMode == true
+        )
+    }
+
+    LaunchedEffect(
+        state.pipAutoEnter,
+        state.isPlaying,
+        state.hasPreviousVideo,
+        state.hasNextVideo,
+        state.doubleTapSeekSec
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
             runCatching {
                 activity.setPictureInPictureParams(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .setAutoEnterEnabled(state.pipAutoEnter && state.isPlaying)
-                        .build()
+                    PipParamsHelper.buildParams(
+                        activity = activity,
+                        state = pipState,
+                        sessionToken = viewModel.pipSessionToken,
+                        autoEnterEnabled = state.pipAutoEnter
+                    )
                 )
             }
+        }
+    }
+
+    DisposableEffect(activity, viewModel) {
+        val componentActivity = activity as? ComponentActivity
+        val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+            isInPipMode = info.isInPictureInPictureMode
+            if (!info.isInPictureInPictureMode) {
+                val window = activity?.window
+                if (window != null) {
+                    WindowCompat.getInsetsController(window, view).apply {
+                        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        hide(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            }
+        }
+        componentActivity?.addOnPictureInPictureModeChangedListener(pipListener)
+
+        val dispatcher = PipCommandDispatcher(viewModel.pipSessionToken)
+        val callbacks = object : PipCommandCallbacks {
+            override fun onTogglePlayPause() = viewModel.togglePlayPause()
+            override fun onPrevious() = viewModel.playPreviousVideo()
+            override fun onNext() = viewModel.playNextVideo()
+            override fun onSeekBy(deltaMs: Long) = viewModel.seekBy(deltaMs)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val token = intent?.getStringExtra(PipCommandDispatcher.EXTRA_SESSION_TOKEN)
+                dispatcher.dispatch(intent?.action, token, latestPipState, callbacks)
+            }
+        }
+        val filter = IntentFilter().apply {
+            PipActionType.entries.forEach { addAction(it.actionString) }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        onDispose {
+            componentActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
+            runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
@@ -230,6 +302,10 @@ fun VideoPlayerScreen(
                 }
             },
             update = { view ->
+                val activeVersion = state.playerVersion
+                if (activeVersion >= 0 && view.player !== viewModel.exoPlayer) {
+                    view.player = viewModel.exoPlayer
+                }
                 view.resizeMode = when (state.aspectRatioMode) {
                     AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     AspectRatioMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -476,7 +552,7 @@ fun VideoPlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = state.areControlsVisible,
+            visible = state.areControlsVisible && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -537,7 +613,12 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     activity.enterPictureInPictureMode(
-                                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                                        PipParamsHelper.buildParams(
+                                            activity = activity,
+                                            state = pipState,
+                                            sessionToken = viewModel.pipSessionToken,
+                                            autoEnterEnabled = state.pipAutoEnter
+                                        )
                                     )
                                 }
                             ) {
@@ -894,7 +975,11 @@ fun VideoPlayerScreen(
 
     if (showInfoSheet) {
         state.currentMediaItem?.let { item ->
-            MediaInfoSheet(item = item, onDismiss = { showInfoSheet = false })
+            MediaInfoSheet(
+                item = item,
+                decoderDiagnostics = state.decoderDiagnostics,
+                onDismiss = { showInfoSheet = false }
+            )
         }
     }
 }

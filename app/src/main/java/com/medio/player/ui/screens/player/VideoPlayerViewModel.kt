@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -19,11 +20,15 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.session.MediaSession
 import com.medio.player.core.stream.StreamSessionHeaders
 import com.medio.player.core.stream.StreamUrlAnalyzer
 import com.medio.player.core.model.AspectRatioMode
@@ -42,8 +47,12 @@ import com.medio.player.domain.repository.MediaRepository
 import com.medio.player.domain.repository.PlaybackHistoryRepository
 import com.medio.player.player.AudioEnhancementDetector
 import com.medio.player.player.AudioEnhancementStatus
+import com.medio.player.player.DeviceMemoryProfile
+import com.medio.player.player.HevcDecoderPolicy
+import com.medio.player.player.HevcDecodingMode
 import com.medio.player.player.MedioRenderersFactory
 import com.medio.player.player.PlaybackInterruptionHandler
+import com.medio.player.player.VideoDecoderDiagnostics
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
@@ -90,7 +99,9 @@ data class VideoPlayerUiState(
     val subtitleTracks: List<SubtitleTrackInfo> = emptyList(),
     val videoTracks: List<VideoTrackInfo> = emptyList(),
     val audioSessionId: Int = 0,
-    val audioEnhancementStatus: AudioEnhancementStatus = AudioEnhancementStatus.SYSTEM_MANAGED
+    val audioEnhancementStatus: AudioEnhancementStatus = AudioEnhancementStatus.SYSTEM_MANAGED,
+    val decoderDiagnostics: VideoDecoderDiagnostics = VideoDecoderDiagnostics(),
+    val playerVersion: Int = 0
 )
 
 @HiltViewModel
@@ -104,6 +115,12 @@ class VideoPlayerViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
 
+    val pipSessionToken: String = System.identityHashCode(this).toString()
+
+    private val memoryProfile: DeviceMemoryProfile = HevcDecoderPolicy.inspectMemoryProfile(context)
+    private val hardwareCapability = HevcDecoderPolicy.inspectHardwareCapability()
+    private val softwareSupport = HevcDecoderPolicy.inspectSoftwareSupport(hardwareCapability)
+
     private val trackSelector = DefaultTrackSelector(context).apply {
         parameters = buildUponParameters()
             .setMaxAudioChannelCount(Int.MAX_VALUE)
@@ -111,16 +128,10 @@ class VideoPlayerViewModel @Inject constructor(
             .build()
     }
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, MedioRenderersFactory(context))
-        .setTrackSelector(trackSelector)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            false
-        )
-        .build()
+    private var mediaSession: MediaSession? = null
+    private var _exoPlayer: ExoPlayer = createAndAttachPlayer(preferSoftwareVideo = false)
+    val exoPlayer: ExoPlayer
+        get() = _exoPlayer
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -155,6 +166,8 @@ class VideoPlayerViewModel @Inject constructor(
     private var currentUriString: String = ""
     private var currentTitle: String = "Video"
     private var hasAttemptedCacheFallback = false
+    private var hasAttemptedSoftwareHevcFallback = false
+    private var currentVideoFormat: Format? = null
     private var preBoostSpeed = 1.0f
     private var videoQueue: List<MediaItem> = emptyList()
     private var currentQueueIndex = -1
@@ -192,94 +205,276 @@ class VideoPlayerViewModel @Inject constructor(
             }
             exoPlayer.playbackParameters = PlaybackParameters(defaultSpeed)
         }
+    }
 
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _uiState.update { it.copy(isPlaying = isPlaying) }
-                if (isPlaying) {
-                    startProgressLoop()
-                    scheduleControlsHide()
-                } else {
-                    progressJob?.cancel()
+    private fun createLoadControl(): DefaultLoadControl {
+        return if (memoryProfile.useConservativeBuffering) {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(10_000, 20_000, 1_500, 3_000)
+                .setTargetBufferBytes(16 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+        } else {
+            DefaultLoadControl.Builder().build()
+        }
+    }
+
+    private fun createAndAttachPlayer(preferSoftwareVideo: Boolean): ExoPlayer {
+        val player = ExoPlayer.Builder(context, MedioRenderersFactory(context, preferSoftwareVideo))
+            .setTrackSelector(trackSelector)
+            .setLoadControl(createLoadControl())
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                false
+            )
+            .build()
+
+        player.addListener(playerListener)
+        player.addAnalyticsListener(analyticsListener)
+
+        mediaSession?.release()
+        mediaSession = runCatching {
+            MediaSession.Builder(context, player)
+                .setId("medio_video_${System.identityHashCode(this)}")
+                .build()
+        }.getOrNull()
+
+        return player
+    }
+
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+        ) {
+            currentVideoFormat = format
+            val isHevc = HevcDecoderPolicy.isHevcMimeType(format.sampleMimeType)
+            val is10Bit = (format.colorInfo?.lumaBitdepth ?: 8) >= 10 ||
+                format.codecs?.contains("hev1.2", ignoreCase = true) == true ||
+                format.codecs?.contains("hvc1.2", ignoreCase = true) == true
+
+            val decision = HevcDecoderPolicy.decide(
+                mimeType = format.sampleMimeType,
+                width = format.width,
+                height = format.height,
+                is10Bit = is10Bit,
+                hardware = hardwareCapability,
+                software = softwareSupport,
+                memory = memoryProfile,
+                hardwareFailedPreviously = hasAttemptedSoftwareHevcFallback
+            )
+
+            val codecLabel = when {
+                isHevc -> "HEVC / H.265"
+                !format.sampleMimeType.isNullOrBlank() -> format.sampleMimeType!!.uppercase()
+                else -> "Unknown"
+            }
+            val resLabel = if (format.width > 0 && format.height > 0) "${format.width} × ${format.height}" else null
+
+            _uiState.update {
+                it.copy(
+                    decoderDiagnostics = it.decoderDiagnostics.copy(
+                        videoCodec = codecLabel,
+                        resolution = resLabel,
+                        fallbackStatus = decision.statusLabel,
+                        warningMessage = decision.warningMessage
+                    )
+                )
+            }
+
+            if (isHevc && decision.mode == HevcDecodingMode.SOFTWARE_FALLBACK && !hasAttemptedSoftwareHevcFallback) {
+                hasAttemptedSoftwareHevcFallback = true
+                mainHandler.post { switchToSoftwareHevcFallback(decision.statusLabel, decision.warningMessage) }
+            }
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            val isSoftware = HevcDecoderPolicy.isSoftwareDecoderName(decoderName)
+            _uiState.update {
+                it.copy(
+                    decoderDiagnostics = it.decoderDiagnostics.copy(
+                        activeDecoderName = decoderName,
+                        isHardwareAccelerated = !isSoftware
+                    )
+                )
+            }
+        }
+    }
+
+    private val playerListener: Player.Listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                startProgressLoop()
+                scheduleControlsHide()
+            } else {
+                progressJob?.cancel()
+                saveHistory()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
+                Player.STATE_READY -> _uiState.update {
+                    it.copy(isBuffering = false, duration = _exoPlayer.duration.coerceAtLeast(0L), errorMessage = null)
+                }
+                Player.STATE_ENDED -> {
+                    _uiState.update { it.copy(isBuffering = false, isPlaying = false, areControlsVisible = true) }
                     saveHistory()
-                }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_BUFFERING -> _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
-                    Player.STATE_READY -> _uiState.update {
-                        it.copy(isBuffering = false, duration = exoPlayer.duration.coerceAtLeast(0L), errorMessage = null)
-                    }
-                    Player.STATE_ENDED -> {
-                        _uiState.update { it.copy(isBuffering = false, isPlaying = false, areControlsVisible = true) }
-                        saveHistory()
-                        viewModelScope.launch {
-                            val autoPlayNext = settingsDataStore.autoPlayNext.first()
-                            if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL || autoPlayNext) {
-                                playNextVideo()
-                            }
-                        }
-                    }
-                    Player.STATE_IDLE -> _uiState.update { it.copy(isBuffering = false) }
-                }
-            }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                extractTracks(tracks)
-            }
-
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                _uiState.update { it.copy(audioSessionId = audioSessionId) }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                Log.e("MedioVideoError", "Code=${error.errorCodeName}")
-                val uri = Uri.parse(currentUriString)
-                if (uri.scheme == "content" && !hasAttemptedCacheFallback) {
-                    hasAttemptedCacheFallback = true
                     viewModelScope.launch {
-                        try {
-                            val cachedUri = UriHelper.copyUriToCache(context, uri)
-                            currentUriString = cachedUri.toString()
-                            exoPlayer.setMediaItem(Media3Item.fromUri(cachedUri))
-                            exoPlayer.prepare()
-                            playWithAudioFocus()
-                        } catch (e: Exception) {
-                            _uiState.update {
-                                it.copy(
-                                    isBuffering = false,
-                                    errorMessage = "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this video."}"
-                                )
-                            }
+                        val autoPlayNext = settingsDataStore.autoPlayNext.first()
+                        if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL || autoPlayNext) {
+                            playNextVideo()
                         }
                     }
-                } else {
-                    val friendlyMsg = when {
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
-                            "Cleartext HTTP is blocked by Android network security. Use an HTTPS stream URL."
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                            "Stream connection failed or timed out. Check the URL and your network."
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                            "Stream server returned an HTTP error."
-                        else -> "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this media."}"
-                    }
-                    _uiState.update {
-                        it.copy(
-                            isBuffering = false,
-                            errorMessage = friendlyMsg
-                        )
-                    }
+                }
+                Player.STATE_IDLE -> _uiState.update { it.copy(isBuffering = false) }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            extractTracks(tracks)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            _uiState.update { it.copy(audioSessionId = audioSessionId) }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e("MedioVideoError", "Code=${error.errorCodeName}")
+            val isDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                error.cause is MediaCodecRenderer.DecoderInitializationException ||
+                error.cause is OutOfMemoryError
+
+            val isHevc = HevcDecoderPolicy.isHevcMimeType(currentVideoFormat?.sampleMimeType) ||
+                HevcDecoderPolicy.isHevcMimeType(_uiState.value.currentMediaItem?.mimeType)
+
+            if (isDecoderFailure && isHevc && !hasAttemptedSoftwareHevcFallback) {
+                hasAttemptedSoftwareHevcFallback = true
+                if (softwareSupport.hasAnySoftwareHevc) {
+                    switchToSoftwareHevcFallback(
+                        statusLabel = "Software Fallback (Hardware decoder failed)",
+                        warning = if (memoryProfile.useConservativeBuffering) {
+                            "Switched to software HEVC fallback on low-RAM device; high-bitrate streams may drop frames."
+                        } else null
+                    )
+                    return
                 }
             }
-        })
+
+            val uri = Uri.parse(currentUriString)
+            if (uri.scheme == "content" && !hasAttemptedCacheFallback) {
+                hasAttemptedCacheFallback = true
+                viewModelScope.launch {
+                    try {
+                        val cachedUri = UriHelper.copyUriToCache(context, uri)
+                        currentUriString = cachedUri.toString()
+                        _exoPlayer.setMediaItem(Media3Item.fromUri(cachedUri))
+                        _exoPlayer.prepare()
+                        playWithAudioFocus()
+                    } catch (e: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isBuffering = false,
+                                errorMessage = "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this video."}"
+                            )
+                        }
+                    }
+                }
+            } else {
+                val friendlyMsg = when {
+                    isDecoderFailure && isHevc ->
+                        "This device cannot decode this HEVC/H.265 profile or resolution reliably."
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+                        "Cleartext HTTP is blocked by Android network security. Use an HTTPS stream URL."
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                        "Stream connection failed or timed out. Check the URL and your network."
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                        "Stream server returned an HTTP error."
+                    else -> "${error.errorCodeName}: ${error.localizedMessage ?: "Unable to play this media."}"
+                }
+                _uiState.update {
+                    it.copy(
+                        isBuffering = false,
+                        errorMessage = friendlyMsg
+                    )
+                }
+            }
+        }
+    }
+
+    private fun switchToSoftwareHevcFallback(statusLabel: String, warning: String?) {
+        if (currentUriString.isBlank()) return
+        val resumePosition = _exoPlayer.currentPosition.coerceAtLeast(0L)
+        val speed = _uiState.value.playbackSpeed
+        _exoPlayer.removeListener(playerListener)
+        _exoPlayer.removeAnalyticsListener(analyticsListener)
+        _exoPlayer.release()
+
+        _exoPlayer = createAndAttachPlayer(preferSoftwareVideo = true).apply {
+            playbackParameters = PlaybackParameters(speed)
+        }
+        _uiState.update {
+            it.copy(
+                playerVersion = it.playerVersion + 1,
+                isBuffering = true,
+                errorMessage = null,
+                decoderDiagnostics = it.decoderDiagnostics.copy(
+                    fallbackStatus = statusLabel,
+                    warningMessage = warning
+                )
+            )
+        }
+        prepareCurrentUriOnPlayer(_exoPlayer, resumePosition)
+    }
+
+    private fun prepareCurrentUriOnPlayer(player: ExoPlayer, startPos: Long) {
+        val uriString = currentUriString
+        val parsedUri = Uri.parse(uriString)
+        val isNetwork = StreamUrlAnalyzer.isNetworkStream(uriString)
+        val streamType = if (isNetwork) StreamUrlAnalyzer.analyze(uriString) else null
+        val mimeType = streamType?.let { StreamUrlAnalyzer.mimeTypeFor(it) }
+        val media3Item = Media3Item.Builder()
+            .setUri(parsedUri)
+            .apply { if (mimeType != null) setMimeType(mimeType) }
+            .build()
+
+        val headers = if (isNetwork) StreamSessionHeaders.get(uriString) else emptyMap()
+        if (isNetwork && headers.isNotEmpty()) {
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(30_000)
+                .setDefaultRequestProperties(headers)
+            val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+            val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(media3Item)
+            player.setMediaSource(mediaSource, startPos)
+        } else {
+            player.setMediaItem(media3Item, startPos)
+        }
+        player.prepare()
+        playWithAudioFocus()
     }
 
     fun loadVideo(uriString: String, title: String?, playlistUris: List<String> = emptyList()) {
         if (currentUriString == uriString && exoPlayer.mediaItemCount > 0) return
         currentUriString = uriString
         hasAttemptedCacheFallback = false
+        hasAttemptedSoftwareHevcFallback = false
+        currentVideoFormat = null
         externalSubNormalizedUri = null
         val parsedUri = Uri.parse(uriString)
         currentTitle = title?.takeIf { it.isNotBlank() } ?: UriHelper.resolveDisplayName(context, parsedUri)
@@ -727,7 +922,11 @@ class VideoPlayerViewModel @Inject constructor(
     override fun onCleared() {
         saveHistory()
         interruptionHandler.onRelease { abandonAudioFocus() }
-        exoPlayer.release()
+        mediaSession?.release()
+        mediaSession = null
+        _exoPlayer.removeListener(playerListener)
+        _exoPlayer.removeAnalyticsListener(analyticsListener)
+        _exoPlayer.release()
         super.onCleared()
     }
 }
