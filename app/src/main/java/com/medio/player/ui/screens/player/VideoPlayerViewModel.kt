@@ -66,6 +66,21 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class SeekFeedback(
+    val isForward: Boolean,
+    val seconds: Int
+)
+
+object ControlsAutoHidePolicy {
+    const val AUTO_HIDE_DELAY_MS = 4000L
+
+    fun shouldScheduleAutoHide(state: VideoPlayerUiState): Boolean =
+        state.areControlsVisible && state.isPlaying && !state.isLocked && !state.isScrubbing
+
+    fun shouldHideOnTimeout(state: VideoPlayerUiState): Boolean =
+        state.isPlaying && !state.isLocked && !state.isScrubbing
+}
+
 data class VideoPlayerUiState(
     val title: String = "Video",
     val currentMediaItem: MediaItem? = null,
@@ -78,6 +93,7 @@ data class VideoPlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
     val areControlsVisible: Boolean = true,
+    val isScrubbing: Boolean = false,
     val isLocked: Boolean = false,
     val gesturesEnabled: Boolean = true,
     val doubleTapSeekSec: Int = 10,
@@ -92,7 +108,7 @@ data class VideoPlayerUiState(
     val errorMessage: String? = null,
     val brightnessPercent: Int? = null,
     val volumePercent: Int? = null,
-    val seekFeedbackText: String? = null,
+    val seekFeedback: SeekFeedback? = null,
     val speedBoostFeedback: String? = null,
     val sleepTimerRemainingSec: Int? = null,
     val audioTracks: List<AudioTrackInfo> = emptyList(),
@@ -770,12 +786,24 @@ class VideoPlayerViewModel @Inject constructor(
         scheduleControlsHide()
     }
 
-    fun seekBy(deltaMs: Long, customFeedback: String? = null) {
+    fun seekBy(deltaMs: Long) {
         val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
         exoPlayer.seekTo(target)
-        val label = customFeedback ?: if (deltaMs >= 0) "+${deltaMs / 1000}s" else "${deltaMs / 1000}s"
-        _uiState.update { it.copy(currentPosition = target, seekFeedbackText = label) }
+        val seconds = kotlin.math.abs(deltaMs / 1000L).toInt().coerceAtLeast(1)
+        _uiState.update {
+            it.copy(
+                currentPosition = target,
+                seekFeedback = SeekFeedback(isForward = deltaMs >= 0L, seconds = seconds)
+            )
+        }
         scheduleHudClear()
+    }
+
+    fun pauseLocalForCast() {
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+            saveHistory()
+        }
     }
 
     fun setSpeedBoost(boosted: Boolean) {
@@ -803,7 +831,7 @@ class VideoPlayerViewModel @Inject constructor(
         hudClearJob?.cancel()
         hudClearJob = viewModelScope.launch {
             delay(1000L)
-            _uiState.update { it.copy(brightnessPercent = null, volumePercent = null, seekFeedbackText = null) }
+            _uiState.update { it.copy(brightnessPercent = null, volumePercent = null, seekFeedback = null) }
         }
     }
 
@@ -835,9 +863,21 @@ class VideoPlayerViewModel @Inject constructor(
     }
 
     fun toggleControls() {
+        if (_uiState.value.isScrubbing) return
         val next = !_uiState.value.areControlsVisible
         _uiState.update { it.copy(areControlsVisible = next) }
         if (next && _uiState.value.isPlaying && !_uiState.value.isLocked) {
+            scheduleControlsHide()
+        }
+    }
+
+    fun setScrubbing(scrubbing: Boolean) {
+        if (_uiState.value.isScrubbing == scrubbing) return
+        if (scrubbing) {
+            controlsHideJob?.cancel()
+            _uiState.update { it.copy(isScrubbing = true, areControlsVisible = true) }
+        } else {
+            _uiState.update { it.copy(isScrubbing = false) }
             scheduleControlsHide()
         }
     }
@@ -850,9 +890,10 @@ class VideoPlayerViewModel @Inject constructor(
 
     private fun scheduleControlsHide() {
         controlsHideJob?.cancel()
+        if (_uiState.value.isScrubbing) return
         controlsHideJob = viewModelScope.launch {
             delay(4000L)
-            if (_uiState.value.isPlaying && !_uiState.value.isLocked) {
+            if (ControlsAutoHidePolicy.shouldHideOnTimeout(_uiState.value)) {
                 _uiState.update { it.copy(areControlsVisible = false) }
             }
         }

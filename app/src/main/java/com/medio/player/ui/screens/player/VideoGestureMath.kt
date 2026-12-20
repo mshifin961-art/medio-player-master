@@ -75,3 +75,33 @@ object VideoGestureMath {
         }
     }
 }
+
+/**
+ * Smooth, precision volume gesture math that prevents sudden jumps and avoids
+ * redundant AudioManager updates when the discrete stream step has not changed.
+ */
+object VolumeGestureMath {
+    private const val FULL_SWIPE_HEIGHT_RATIO = 0.65f
+
+    fun computeVolumeFraction(
+        startFraction: Float,
+        cumulativeDy: Float,
+        viewportHeight: Float
+    ): Float {
+        if (viewportHeight <= 0f) return startFraction.coerceIn(0f, 1f)
+        val effectiveRangePx = viewportHeight * FULL_SWIPE_HEIGHT_RATIO
+        val delta = -cumulativeDy / effectiveRangePx
+        return (startFraction + delta).coerceIn(0f, 1f)
+    }
+
+    fun fractionToStreamIndex(fraction: Float, maxVolume: Int): Int {
+        if (maxVolume <= 0) return 0
+        return kotlin.math.round(fraction.coerceIn(0f, 1f) * maxVolume).toInt().coerceIn(0, maxVolume)
+    }
+
+    fun streamIndexToPercent(index: Int, maxVolume: Int): Int {
+        if (maxVolume <= 0) return 0
+        val clamped = index.coerceIn(0, maxVolume)
+        return kotlin.math.round((clamped.toFloat() / maxVolume.toFloat()) * 100f).toInt().coerceIn(0, 100)
+    }
+}

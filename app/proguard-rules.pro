@@ -1,3 +1,7 @@
 -keep class com.medio.player.core.model.** { *; }
+-keep class com.medio.player.core.stream.** { *; }
 -keep class com.medio.player.data.local.database.entity.** { *; }
+-keep class com.medio.player.cast.MedioCastOptionsProvider { *; }
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
 -dontwarn androidx.media3.**
+-dontwarn org.jellyfin.media3.**

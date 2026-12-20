@@ -10,6 +10,7 @@ import com.medio.player.core.utils.LrcParser
 import com.medio.player.core.utils.SubtitleSyncUtils
 import androidx.compose.ui.geometry.Offset
 import androidx.media3.common.MimeTypes
+import com.medio.player.cast.CastMediaUrlPolicy
 import com.medio.player.core.stream.M3uPlaylistParser
 import com.medio.player.core.stream.StreamType
 import com.medio.player.core.stream.StreamUrlAnalyzer
@@ -22,6 +23,8 @@ import com.medio.player.player.HevcDecodingMode
 import com.medio.player.player.HevcHardwareCapability
 import com.medio.player.player.HevcSoftwareSupport
 import com.medio.player.player.PlaybackInterruptionHandler
+import com.medio.player.player.SeekPreviewBucketCalculator
+import com.medio.player.ui.screens.player.ControlsAutoHidePolicy
 import com.medio.player.ui.screens.player.DoubleTapZone
 import com.medio.player.ui.screens.player.DragAxis
 import com.medio.player.ui.screens.player.KeepScreenOnPolicy
@@ -30,7 +33,10 @@ import com.medio.player.ui.screens.player.PipActionState
 import com.medio.player.ui.screens.player.PipActionType
 import com.medio.player.ui.screens.player.PipCommandCallbacks
 import com.medio.player.ui.screens.player.PipCommandDispatcher
+import com.medio.player.ui.screens.player.SeekFeedback
 import com.medio.player.ui.screens.player.VideoGestureMath
+import com.medio.player.ui.screens.player.VideoPlayerUiState
+import com.medio.player.ui.screens.player.VolumeGestureMath
 import com.medio.player.ui.screens.player.ZoomResetState
 import com.medio.player.ui.screens.onboarding.PrivacyPolicyCatalog
 import com.medio.player.ui.screens.settings.AboutCatalog
@@ -474,5 +480,89 @@ class MedioCoreUnitTest {
             )
         )
         assertTrue(PrivacyPolicyCatalog.sections.isNotEmpty())
+    }
+
+    @Test
+    fun seekPreviewBucketCalculator_quantizesBucketsAndFiltersUnsupportedStreams() {
+        assertTrue(SeekPreviewBucketCalculator.isPreviewSupportedUri("content://media/external/video/media/42"))
+        assertTrue(SeekPreviewBucketCalculator.isPreviewSupportedUri("file:///sdcard/Movies/clip.mp4"))
+        assertTrue(SeekPreviewBucketCalculator.isPreviewSupportedUri("https://cdn.example.com/video.mp4"))
+        assertFalse(SeekPreviewBucketCalculator.isPreviewSupportedUri("https://cdn.example.com/live/index.m3u8"))
+        assertFalse(SeekPreviewBucketCalculator.isPreviewSupportedUri("https://cdn.example.com/manifest.mpd"))
+        assertFalse(SeekPreviewBucketCalculator.isPreviewSupportedUri("rtsp://cam.example.com/live"))
+        assertFalse(SeekPreviewBucketCalculator.isPreviewSupportedUri(""))
+
+        // 100s video -> 1000ms bucket size
+        assertEquals(5_000L, SeekPreviewBucketCalculator.quantizeBucketMs(5_200L, 100_000L))
+        assertEquals(0.5f, SeekPreviewBucketCalculator.computePreviewOffsetFraction(50_000L, 100_000L), 0.001f)
+        assertEquals(0f, SeekPreviewBucketCalculator.computePreviewOffsetFraction(-100L, 100_000L), 0.001f)
+    }
+
+    @Test
+    fun castMediaUrlPolicy_distinguishesRemoteUrlsAndLocalUris() {
+        assertTrue(CastMediaUrlPolicy.isRemoteCastableUrl("https://example.com/movie.mp4"))
+        assertTrue(CastMediaUrlPolicy.isRemoteCastableUrl("http://192.168.1.50/video.mkv"))
+        assertFalse(CastMediaUrlPolicy.isRemoteCastableUrl("content://media/external/video/media/10"))
+        assertFalse(CastMediaUrlPolicy.isRemoteCastableUrl("file:///sdcard/video.mp4"))
+
+        assertEquals(MimeTypes.APPLICATION_M3U8, CastMediaUrlPolicy.guessMimeType("https://example.com/live.m3u8"))
+        assertEquals(MimeTypes.APPLICATION_MPD, CastMediaUrlPolicy.guessMimeType("https://example.com/dash.mpd"))
+        assertEquals(MimeTypes.VIDEO_MP4, CastMediaUrlPolicy.guessMimeType("https://example.com/video.mp4"))
+    }
+
+    @Test
+    fun volumeGestureMath_adjustsSmoothlyAndHandlesMuteAndMax() {
+        val maxVol = 15
+        // Small upward drag increases smoothly without jumping to 100%
+        val slightUp = VolumeGestureMath.computeVolumeFraction(startFraction = 0.5f, cumulativeDy = -50f, viewportHeight = 1000f)
+        assertTrue(slightUp > 0.5f && slightUp < 0.65f)
+
+        // Large downward drag clamps to 0 (muted)
+        val mutedFraction = VolumeGestureMath.computeVolumeFraction(startFraction = 0.3f, cumulativeDy = 900f, viewportHeight = 1000f)
+        assertEquals(0f, mutedFraction, 0.001f)
+        val mutedIndex = VolumeGestureMath.fractionToStreamIndex(mutedFraction, maxVol)
+        assertEquals(0, mutedIndex)
+        assertEquals(0, VolumeGestureMath.streamIndexToPercent(mutedIndex, maxVol))
+
+        // Large upward drag clamps to max (100%)
+        val maxFraction = VolumeGestureMath.computeVolumeFraction(startFraction = 0.7f, cumulativeDy = -900f, viewportHeight = 1000f)
+        assertEquals(1f, maxFraction, 0.001f)
+        val maxIndex = VolumeGestureMath.fractionToStreamIndex(maxFraction, maxVol)
+        assertEquals(maxVol, maxIndex)
+        assertEquals(100, VolumeGestureMath.streamIndexToPercent(maxIndex, maxVol))
+
+        // Structured seek feedback stores direction and seconds cleanly
+        val forward = SeekFeedback(isForward = true, seconds = 15)
+        val backward = SeekFeedback(isForward = false, seconds = 10)
+        assertTrue(forward.isForward)
+        assertEquals(15, forward.seconds)
+        assertFalse(backward.isForward)
+        assertEquals(10, backward.seconds)
+    }
+
+    @Test
+    fun controlsAutoHidePolicy_suspendsDuringSeekPreviewAndResumesAfterRelease() {
+        val playingVisible = VideoPlayerUiState(
+            areControlsVisible = true,
+            isPlaying = true,
+            isLocked = false,
+            isScrubbing = false
+        )
+        assertTrue(ControlsAutoHidePolicy.shouldScheduleAutoHide(playingVisible))
+        assertTrue(ControlsAutoHidePolicy.shouldHideOnTimeout(playingVisible))
+
+        // Touching/dragging progress bar suspends auto-hide even while playing
+        val scrubbing = playingVisible.copy(isScrubbing = true)
+        assertFalse(ControlsAutoHidePolicy.shouldScheduleAutoHide(scrubbing))
+        assertFalse(ControlsAutoHidePolicy.shouldHideOnTimeout(scrubbing))
+
+        // Releasing progress bar restores normal auto-hide behavior
+        val afterRelease = scrubbing.copy(isScrubbing = false)
+        assertTrue(ControlsAutoHidePolicy.shouldScheduleAutoHide(afterRelease))
+        assertTrue(ControlsAutoHidePolicy.shouldHideOnTimeout(afterRelease))
+
+        // Paused or locked never auto-hides
+        assertFalse(ControlsAutoHidePolicy.shouldHideOnTimeout(playingVisible.copy(isPlaying = false)))
+        assertFalse(ControlsAutoHidePolicy.shouldHideOnTimeout(playingVisible.copy(isLocked = true)))
     }
 }

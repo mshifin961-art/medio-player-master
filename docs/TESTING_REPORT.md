@@ -1,41 +1,53 @@
-# MEDIO Player V2 — Final Testing Report
+# MEDIO Player V2 — Final Release Testing Report
 
-## 1. First-Launch Onboarding & Privacy Policy Consent
-- **Privacy Policy Screen**: Added `PrivacyPolicyScreen.kt` (`PrivacyPolicyCatalog.CURRENT_POLICY_VERSION = 1`) with back navigation and accurate sections describing MEDIO's local-only media scanning, playback notifications, local Room/DataStore storage, external URI handling, and user-initiated network streaming (with zero analytics, ads, or tracking).
-- **Onboarding Consent Flow**: Updated `OnboardingScreen.kt` with a scrollable layout, a dedicated **Privacy Policy** card, a clickable **Read Privacy Policy** row, an unchecked-by-default `"I have read and agree to the Privacy Policy."` checkbox, and an `"Agree & Continue"` button that remains disabled until checked and then proceeds to the existing Android permission request flow without bypassing system permissions.
-- **Persistence & Policy Versioning**: Added `ACCEPTED_PRIVACY_POLICY_VERSION` in `SettingsDataStore.kt`, exposed via `MainViewModel` and `MedioNavigation.kt` (`PrivacyPolicyCatalog.needsConsent`), ensuring users who accepted the current version are not asked again while future policy version bumps re-prompt cleanly without conflating consent with Android permission grants.
+## 1. Implemented Video Player Improvements
 
-## 2. Unit Tests (`:app:testDebugUnitTest`)
-- **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 19 tests
-- **Passed**: 19
-- **Failed / Skipped / Errors**: 0
-- **Test Cases**:
-  1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
-  2. `formatFileSize_formatsBytesKbMbGbCorrectly` — PASS
-  3. `mediaItem_resolutionLabel_detects4k1080p720p` — PASS
-  4. `playbackHistory_progressFraction_isClamped` — PASS
-  5. `audioEffectsController_handlesUnattachedStateSafely` — PASS
-  6. `lrcParser_parsesSyncedTimestampsAndFindsActiveLine` — PASS
-  7. `subtitleSyncUtils_shiftsSrtAndVttTimestampsSafely` — PASS
-  8. `playbackInterruptionHandler_pausesOnCallAndDoesNotAutoResume` — PASS
-  9. `zoomResetState_handlesVisibilityAutoHideReappearAndReset` — PASS
-  10. `audioEnhancementDetector_classifiesSupportedAndUnsupportedDevices` — PASS
-  11. `videoGestureMath_supportsZoomedDoubleTapSeekPanAndAxisDisambiguation` — PASS
-  12. `streamUrlAnalyzer_detectsHlsDashRtspM3uAndInvalidUrls` — PASS
-  13. `m3uPlaylistParser_parsesChannelsHandlesEmptyMalformedAndNetworkFailure` — PASS
-  14. `pipActionPlannerAndDispatcher_handlesPlayPausePrevNextUnsupportedAndDuplicates` — PASS
-  15. `hevcDecoderPolicy_handlesHardwareFallbackLowRamAndNonHevc` — PASS
-  16. `videoPlayerViewModel_listenerFieldsAreNonNullAndInitializedBeforePlayer` — PASS
-  17. `keepScreenOnPolicy_enablesOnlyWhenVisibleAndActivelyPlaying` — PASS
-  18. `aboutCatalog_containsAccurateMetadataDynamicVersionAndOnlyImplementedFeatures` — PASS
-  19. `privacyPolicyCatalog_requiresConsentWhenUnacceptedOrOutdated` — PASS
+### 1.1 YouTube-Style Video Seek Preview & Layout Stability
+- **Implementation**: Added `VideoSeekPreviewExtractor.kt` (`SeekPreviewBucketCalculator` + `VideoSeekPreviewExtractor`) and integrated it with `VideoPlayerScreen.kt`.
+- **Auto-Hide & Layout Fixes**:
+  - Added `ControlsAutoHidePolicy` and `setScrubbing(Boolean)` in `VideoPlayerViewModel.kt`, paired with `MutableInteractionSource` press/drag tracking (`ACTION_DOWN`, `ACTION_MOVE`, `ACTION_UP`/`ACTION_CANCEL`) in `VideoPlayerScreen.kt` so touching or dragging the progress bar suspends the controls auto-hide timer until interaction completes.
+  - Moved the YouTube-style thumbnail preview into an overlay `Box` above the scrubber and placed the center transport row inside a fixed `68.dp` slot (`AnimatedVisibility` fade out during scrubbing), eliminating upward layout shifts.
+- **Behavior & Optimization**:
+  - Quantizes scrub timestamps into adaptive buckets (`1s–10s`, targeting ~100 buckets) and caches up to 16 `240x135` `RGB_565` bitmaps in an `LruCache` (~1 MB max RAM) off the main thread (`Dispatchers.IO`).
+  - Gracefully disables frame extraction for live/adaptive streams (`.m3u8`, `.mpd`, `.m3u`, `rtsp://`) or unsupported formats, falling back to a timestamp-only preview pill without crashing.
 
-## 3. Build & APK Verification (`:app:assembleDebug`)
-- **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
-- **Result**: `BUILD SUCCESSFUL in 9m 47s`
-- **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
-- **APK Size**: 29,192,894 bytes (~27.84 MB)
+### 1.2 Video Casting Support (Google Cast + Media3 CastPlayer)
+- **Implementation**: Added `MedioCastOptionsProvider.kt` (registered in `AndroidManifest.xml`), `MedioCastManager.kt` (`CastMediaUrlPolicy` + `MedioCastManager`), and Cast UI/controls in `VideoPlayerScreen.kt` (top-bar Cast button, device discovery dialog, connection status, play/pause/seek sync, and Disconnect action).
+- **Dependencies**: Added `androidx.media3:media3-cast:1.3.1`, `com.google.android.gms:play-services-cast-framework:21.5.0`, and `androidx.mediarouter:mediarouter:1.7.0`.
+- **Configuration & Limitations**:
+  - Uses `CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID` (built-in Google Default Media Receiver). A custom branded receiver UI or DRM requires registering a custom Cast Receiver App ID in the Google Cast SDK Developer Console.
+  - Remote Cast devices fetch media over `http://` or `https://`; local `content://` and `file://` files cannot be fetched directly by Chromecast and display an informative status message rather than simulating casting.
+  - Requires Google Play Services on the Android device (gracefully degrades when unavailable).
+
+### 1.3 Left & Right Swipe Seek Gestures
+- **Implementation**: Replaced `"⏩ +${sec}s"` / `"⏪ -${sec}s"` emoji strings in `VideoPlayerScreen.kt` and `VideoPlayerViewModel.kt` with structured `SeekFeedback(isForward, seconds)` and a centered, animated MEDIO-style overlay using `Icons.Rounded.FastForward` / `Icons.Rounded.FastRewind`.
+- **Preserved**: Double-tap left/right skip, center double-tap zoom toggle, pinch-to-zoom, panning, and long-press 2x speed boost.
+
+### 1.4 Smooth Volume Swipe Controls
+- **Implementation**: Added `VolumeGestureMath` in `VideoGestureMath.kt` and updated `VideoPlayerScreen.kt`.
+- **Behavior**: Maps vertical right-side drag smoothly across `65%` of viewport height (`0f..1f`), converts accurately to `AudioManager.STREAM_MUSIC` discrete steps, calls `setStreamVolume` only when the integer step changes, and renders an animated Volume HUD with progress bar and state-aware icons (`VolumeOff` at `0%`, `VolumeDown` at `1–49%`, `VolumeUp` at `50–100%`).
+
+---
+
+## 2. Unit & Regression Tests (`:app:testReleaseUnitTest`)
+- **Command**: `gradle testReleaseUnitTest --no-daemon --max-workers=1`
+- **Result**: `BUILD SUCCESSFUL in 6m 13s`
+- **Suite**: `com.medio.player.MedioCoreUnitTest` — **23 tests executed, 23 passed, 0 skipped, 0 failures, 0 errors**.
+- **Newly Added Tests**:
+  - `seekPreviewBucketCalculator_quantizesBucketsAndFiltersUnsupportedStreams` — PASS
+  - `castMediaUrlPolicy_distinguishesRemoteUrlsAndLocalUris` — PASS
+  - `volumeGestureMath_adjustsSmoothlyAndHandlesMuteAndMax` — PASS
+  - `controlsAutoHidePolicy_suspendsDuringSeekPreviewAndResumesAfterRelease` — PASS
+
+---
+
+## 3. Cloud Release Pipeline (GitHub Actions)
+- **Workflow**: `.github/workflows/android-release.yml` (`workflow_dispatch` on `ubuntu-latest`)
+- **Capabilities**: Sets up JDK 17, Android SDK Build-Tools 34.0.0, Gradle 8.6 with caching, decodes the release keystore and `key.properties` from GitHub Actions Secrets, runs `testReleaseUnitTest` and `assembleRelease` sequentially with R8 minification & resource shrinking, verifies `apksigner` SHA-256 (`668c75b1a7dec3754f1a5a8a27800ea583e98699b508a9a4df39e5ae76101b88`), `com.medio.player`, `versionCode=20000`, `versionName=2.0.0`, `debuggable=false`, and uploads `app-release.apk` as an artifact.
+- **Note**: Local `gradle.properties` was tuned for 4 GB RAM (`-Xmx1024m`, `org.gradle.parallel=false`, `org.gradle.workers.max=1`), while the GitHub Actions workflow overrides `-Xmx3072m` for fast cloud R8 builds.
+
+---
 
 ## 4. Physical Device Verification (`adb devices`)
-- `adb devices` showed **0 attached devices**; therefore, on-device first-launch onboarding, Privacy Policy navigation, checkbox interaction, and system permission dialog verification could not be executed in this environment and remain pending real-device testing.
+- `adb devices` reported **0 attached devices** in this environment.
+- Therefore, on-device visual/functional verification of seek-preview thumbnails, live Chromecast discovery & playback, swipe seek HUD, volume swipe smoothness, and R8 release runtime behavior remain pending testing on a physical Android device.
