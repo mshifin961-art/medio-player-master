@@ -8,6 +8,7 @@ import com.medio.player.core.model.ThemeMode
 import com.medio.player.data.local.datastore.SettingsDataStore
 import com.medio.player.domain.repository.MediaRepository
 import com.medio.player.player.AudioPlaybackManager
+import com.medio.player.ui.screens.onboarding.PrivacyPolicyCatalog
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +34,9 @@ class MainViewModel @Inject constructor(
     val onboardingCompleted: StateFlow<Boolean> = settingsDataStore.onboardingCompleted
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val acceptedPrivacyPolicyVersion: StateFlow<Int> = settingsDataStore.acceptedPrivacyPolicyVersion
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val currentTrack: StateFlow<MediaItem?> = audioPlaybackManager.currentTrack
     val isPlaying: StateFlow<Boolean> = audioPlaybackManager.isPlaying
     val currentPosition: StateFlow<Long> = audioPlaybackManager.currentPosition
@@ -53,6 +57,12 @@ class MainViewModel @Inject constructor(
     fun completeOnboarding() {
         viewModelScope.launch {
             settingsDataStore.setOnboardingCompleted(true)
+        }
+    }
+
+    fun acceptPrivacyPolicy(version: Int = PrivacyPolicyCatalog.CURRENT_POLICY_VERSION) {
+        viewModelScope.launch {
+            settingsDataStore.setAcceptedPrivacyPolicyVersion(version)
         }
     }
 

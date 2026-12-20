@@ -1,15 +1,14 @@
 # MEDIO Player V2 — Final Testing Report
 
-## 1. Branding, Home Header, MiniPlayer Stop & About Screen
-- **App Logo & Adaptive Icon**: Redesigned `ic_medio_logo.xml`, `ic_launcher_background` (`colors.xml`), and `MedioLogoMark` (`MedioComponents.kt`) with a custom rounded equalizer-bar + play-prism emblem suitable for light/dark themes and Android adaptive icon masks.
-- **Home Screen Header**: Upgraded `HomeScreen.kt` header with an emblem container, bold `MEDIO` typography, subtle `V2` badge, and `AUDIO & VIDEO PLAYER` sub-label.
-- **MiniPlayer Stop/Close**: Added a trailing `Close` (`Stop playback`) button to `MiniPlayerBar` (`MedioComponents.kt`) wired via `MainViewModel.stopPlayback()` -> `AudioPlaybackManager.stop()`, which persists progress, stops & clears `MediaController` items (synchronizing `MediaSessionService` & notification controls), and resets queue/track state.
-- **Settings → About MEDIO**: Made the `MEDIO Player V2` card clickable in `SettingsScreen.kt`, navigating to `AboutScreen.kt` (`MedioScreen.About`) with dynamic `BuildConfig.VERSION_NAME` / `BuildConfig.VERSION_CODE`, `Developed by Shifin` (2026), and an accurate list of genuinely implemented features.
+## 1. First-Launch Onboarding & Privacy Policy Consent
+- **Privacy Policy Screen**: Added `PrivacyPolicyScreen.kt` (`PrivacyPolicyCatalog.CURRENT_POLICY_VERSION = 1`) with back navigation and accurate sections describing MEDIO's local-only media scanning, playback notifications, local Room/DataStore storage, external URI handling, and user-initiated network streaming (with zero analytics, ads, or tracking).
+- **Onboarding Consent Flow**: Updated `OnboardingScreen.kt` with a scrollable layout, a dedicated **Privacy Policy** card, a clickable **Read Privacy Policy** row, an unchecked-by-default `"I have read and agree to the Privacy Policy."` checkbox, and an `"Agree & Continue"` button that remains disabled until checked and then proceeds to the existing Android permission request flow without bypassing system permissions.
+- **Persistence & Policy Versioning**: Added `ACCEPTED_PRIVACY_POLICY_VERSION` in `SettingsDataStore.kt`, exposed via `MainViewModel` and `MedioNavigation.kt` (`PrivacyPolicyCatalog.needsConsent`), ensuring users who accepted the current version are not asked again while future policy version bumps re-prompt cleanly without conflating consent with Android permission grants.
 
 ## 2. Unit Tests (`:app:testDebugUnitTest`)
 - **Test Suite**: `com.medio.player.MedioCoreUnitTest`
-- **Executed**: 18 tests
-- **Passed**: 18
+- **Executed**: 19 tests
+- **Passed**: 19
 - **Failed / Skipped / Errors**: 0
 - **Test Cases**:
   1. `formatDuration_formatsMinutesAndHoursCorrectly` — PASS
@@ -30,12 +29,13 @@
   16. `videoPlayerViewModel_listenerFieldsAreNonNullAndInitializedBeforePlayer` — PASS
   17. `keepScreenOnPolicy_enablesOnlyWhenVisibleAndActivelyPlaying` — PASS
   18. `aboutCatalog_containsAccurateMetadataDynamicVersionAndOnlyImplementedFeatures` — PASS
+  19. `privacyPolicyCatalog_requiresConsentWhenUnacceptedOrOutdated` — PASS
 
 ## 3. Build & APK Verification (`:app:assembleDebug`)
 - **Command**: `gradle testDebugUnitTest assembleDebug --no-daemon`
-- **Result**: `BUILD SUCCESSFUL in 8m 41s`
+- **Result**: `BUILD SUCCESSFUL in 9m 47s`
 - **APK Location**: `app/build/outputs/apk/debug/app-debug.apk`
-- **APK Size**: 28,989,511 bytes (~27.65 MB)
+- **APK Size**: 29,192,894 bytes (~27.84 MB)
 
 ## 4. Physical Device Verification (`adb devices`)
-- `adb devices` showed **0 attached devices**; therefore, on-device visual verification of the adaptive launcher icon, Home header, MiniPlayer stop action, and About MEDIO screen could not be executed in this environment and remains pending real-device testing.
+- `adb devices` showed **0 attached devices**; therefore, on-device first-launch onboarding, Privacy Policy navigation, checkbox interaction, and system permission dialog verification could not be executed in this environment and remain pending real-device testing.

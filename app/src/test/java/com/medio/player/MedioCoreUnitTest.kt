@@ -32,6 +32,7 @@ import com.medio.player.ui.screens.player.PipCommandCallbacks
 import com.medio.player.ui.screens.player.PipCommandDispatcher
 import com.medio.player.ui.screens.player.VideoGestureMath
 import com.medio.player.ui.screens.player.ZoomResetState
+import com.medio.player.ui.screens.onboarding.PrivacyPolicyCatalog
 import com.medio.player.ui.screens.settings.AboutCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -460,5 +461,18 @@ class MedioCoreUnitTest {
         assertTrue(allTitles.isNotEmpty())
         // Audio delay is not implemented in VideoPlayerViewModel; ensure About does not advertise it
         assertFalse((allTitles + allDetails).any { it.contains("audio delay") })
+    }
+
+    @Test
+    fun privacyPolicyCatalog_requiresConsentWhenUnacceptedOrOutdated() {
+        assertTrue(PrivacyPolicyCatalog.needsConsent(acceptedVersion = 0))
+        assertFalse(PrivacyPolicyCatalog.needsConsent(acceptedVersion = PrivacyPolicyCatalog.CURRENT_POLICY_VERSION))
+        assertTrue(
+            PrivacyPolicyCatalog.needsConsent(
+                acceptedVersion = PrivacyPolicyCatalog.CURRENT_POLICY_VERSION,
+                currentVersion = PrivacyPolicyCatalog.CURRENT_POLICY_VERSION + 1
+            )
+        )
+        assertTrue(PrivacyPolicyCatalog.sections.isNotEmpty())
     }
 }

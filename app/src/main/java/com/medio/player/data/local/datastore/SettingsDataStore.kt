@@ -30,6 +30,7 @@ class SettingsDataStore @Inject constructor(
 ) {
     private object Keys {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val ACCEPTED_PRIVACY_POLICY_VERSION = intPreferencesKey("accepted_privacy_policy_version")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
@@ -69,6 +70,7 @@ class SettingsDataStore @Inject constructor(
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
+    val acceptedPrivacyPolicyVersion: Flow<Int> = context.dataStore.data.map { it[Keys.ACCEPTED_PRIVACY_POLICY_VERSION] ?: 0 }
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
         runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name) }.getOrDefault(ThemeMode.DARK)
     }
@@ -118,6 +120,9 @@ class SettingsDataStore @Inject constructor(
     val recentStreams: Flow<List<SavedStream>> = context.dataStore.data.map { decodeStreams(it[Keys.RECENT_STREAMS]) }
 
     suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    suspend fun setAcceptedPrivacyPolicyVersion(version: Int) = context.dataStore.edit {
+        it[Keys.ACCEPTED_PRIVACY_POLICY_VERSION] = version
+    }
     suspend fun setThemeMode(mode: ThemeMode) = context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     suspend fun setAccentColor(color: AccentColorOption) = context.dataStore.edit { it[Keys.ACCENT_COLOR] = color.name }
     suspend fun setAutoResume(enabled: Boolean) = context.dataStore.edit { it[Keys.AUTO_RESUME] = enabled }

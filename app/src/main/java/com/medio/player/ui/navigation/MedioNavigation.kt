@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,8 @@ import com.medio.player.ui.screens.library.FoldersScreen
 import com.medio.player.ui.screens.library.MusicLibraryScreen
 import com.medio.player.ui.screens.library.VideoLibraryScreen
 import com.medio.player.ui.screens.onboarding.OnboardingScreen
+import com.medio.player.ui.screens.onboarding.PrivacyPolicyCatalog
+import com.medio.player.ui.screens.onboarding.PrivacyPolicyScreen
 import com.medio.player.ui.screens.player.NowPlayingScreen
 import com.medio.player.ui.screens.player.VideoPlayerScreen
 import com.medio.player.ui.screens.settings.AboutScreen
@@ -84,6 +87,7 @@ sealed class MedioScreen(val route: String, val label: String = "", val icon: Im
     data object NowPlaying : MedioScreen("now_playing")
     data object Stream : MedioScreen("stream")
     data object About : MedioScreen("about")
+    data object PrivacyPolicy : MedioScreen("privacy_policy")
 
     data object M3uChannels : MedioScreen("m3u_channels/{url}") {
         fun createRoute(url: String): String = "m3u_channels/${Uri.encode(url)}"
@@ -113,6 +117,8 @@ fun MedioAppContent(
 ) {
     val colors = LocalMedioColors.current
     val onboardingCompleted by mainViewModel.onboardingCompleted.collectAsState()
+    val acceptedPolicyVersion by mainViewModel.acceptedPrivacyPolicyVersion.collectAsState()
+    val needsPolicyConsent = PrivacyPolicyCatalog.needsConsent(acceptedPolicyVersion)
     val hasPermission by mainViewModel.hasMediaPermission.collectAsState()
     val currentTrack by mainViewModel.currentTrack.collectAsState()
     val isPlaying by mainViewModel.isPlaying.collectAsState()
@@ -130,7 +136,19 @@ fun MedioAppContent(
         MedioScreen.Settings
     )
     val showBottomChrome = currentRoute in topLevelTabs.map { it.route }
-    val startDest = if (onboardingCompleted) MedioScreen.Home.route else MedioScreen.Onboarding.route
+    val startDest = if (onboardingCompleted && !needsPolicyConsent) {
+        MedioScreen.Home.route
+    } else {
+        MedioScreen.Onboarding.route
+    }
+
+    LaunchedEffect(onboardingCompleted, needsPolicyConsent) {
+        if (onboardingCompleted && !needsPolicyConsent && currentRoute == MedioScreen.Onboarding.route) {
+            navController.navigate(MedioScreen.Home.route) {
+                popUpTo(MedioScreen.Onboarding.route) { inclusive = true }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = colors.background,
@@ -217,6 +235,9 @@ fun MedioAppContent(
                 composable(MedioScreen.Onboarding.route) {
                     OnboardingScreen(
                         hasPermission = hasPermission,
+                        isPolicyAccepted = !needsPolicyConsent,
+                        onAcceptPolicy = { mainViewModel.acceptPrivacyPolicy() },
+                        onReadPrivacyPolicy = { navController.navigate(MedioScreen.PrivacyPolicy.route) },
                         onRequestPermissions = onRequestPermissions,
                         onContinue = {
                             mainViewModel.completeOnboarding()
@@ -225,6 +246,10 @@ fun MedioAppContent(
                             }
                         }
                     )
+                }
+
+                composable(MedioScreen.PrivacyPolicy.route) {
+                    PrivacyPolicyScreen(onBack = { navController.popBackStack() })
                 }
 
                 composable(MedioScreen.Home.route) {
