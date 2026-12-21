@@ -1,6 +1,7 @@
 package com.medio.player.ui.screens.player
 
 import androidx.compose.ui.geometry.Offset
+import com.medio.player.core.utils.FormatUtils
 
 enum class DoubleTapZone {
     LEFT_SKIP_BACK,
@@ -103,5 +104,28 @@ object VolumeGestureMath {
         if (maxVolume <= 0) return 0
         val clamped = index.coerceIn(0, maxVolume)
         return kotlin.math.round((clamped.toFloat() / maxVolume.toFloat()) * 100f).toInt().coerceIn(0, 100)
+    }
+}
+
+/**
+ * Formats playback duration in either elapsed/total ("05:30 / 20:00")
+ * or YouTube-style remaining time ("-14:30"), handling unknown-duration streams safely.
+ */
+object PlaybackDurationFormatter {
+    fun format(
+        positionMs: Long,
+        durationMs: Long,
+        showRemaining: Boolean
+    ): String {
+        val safePos = positionMs.coerceAtLeast(0L)
+        if (durationMs <= 0L) {
+            return FormatUtils.formatDuration(safePos)
+        }
+        return if (showRemaining) {
+            val remainingMs = (durationMs - safePos).coerceAtLeast(0L)
+            "-${FormatUtils.formatDuration(remainingMs)}"
+        } else {
+            "${FormatUtils.formatDuration(safePos)} / ${FormatUtils.formatDuration(durationMs)}"
+        }
     }
 }

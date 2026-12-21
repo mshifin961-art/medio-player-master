@@ -94,6 +94,7 @@ data class VideoPlayerUiState(
     val aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
     val areControlsVisible: Boolean = true,
     val isScrubbing: Boolean = false,
+    val showGestureTutorial: Boolean = false,
     val isLocked: Boolean = false,
     val gesturesEnabled: Boolean = true,
     val doubleTapSeekSec: Int = 10,
@@ -415,6 +416,7 @@ class VideoPlayerViewModel @Inject constructor(
             val orientation = settingsDataStore.defaultOrientation.first()
             val subSize = settingsDataStore.subtitleFontSize.first()
             val pipAuto = settingsDataStore.pipAutoEnter.first()
+            val tutorialDone = settingsDataStore.gestureTutorialCompleted.first()
             val enhancementStatus = AudioEnhancementDetector.detect(context)
             preBoostSpeed = defaultSpeed
             _uiState.update {
@@ -426,6 +428,7 @@ class VideoPlayerViewModel @Inject constructor(
                     defaultOrientation = orientation,
                     subtitleFontSize = subSize,
                     pipAutoEnter = pipAuto,
+                    showGestureTutorial = !tutorialDone,
                     audioEnhancementStatus = enhancementStatus
                 )
             }
@@ -879,6 +882,13 @@ class VideoPlayerViewModel @Inject constructor(
         } else {
             _uiState.update { it.copy(isScrubbing = false) }
             scheduleControlsHide()
+        }
+    }
+
+    fun dismissGestureTutorial() {
+        _uiState.update { it.copy(showGestureTutorial = false) }
+        viewModelScope.launch {
+            settingsDataStore.setGestureTutorialCompleted(true)
         }
     }
 

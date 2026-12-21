@@ -37,6 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +52,7 @@ import com.medio.player.core.model.AccentColorOption
 import com.medio.player.core.model.ThemeMode
 import com.medio.player.ui.components.GlassCard
 import com.medio.player.ui.components.MedioLogoMark
+import com.medio.player.ui.screens.player.GestureTutorialOverlay
 import com.medio.player.ui.theme.LocalMedioColors
 
 @Composable
@@ -60,11 +64,13 @@ fun SettingsScreen(
 ) {
     val colors = LocalMedioColors.current
     val state by viewModel.uiState.collectAsState()
+    var showGestureTutorialReplay by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background),
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
@@ -219,6 +225,12 @@ fun SettingsScreen(
                         checked = state.pipAutoEnter,
                         onCheckedChange = { viewModel.setPipAutoEnter(it) }
                     )
+                    SettingsRowClickable(
+                        icon = Icons.Rounded.TouchApp,
+                        title = "Gesture Tutorial",
+                        subtitle = "Replay interactive video player gesture guide",
+                        onClick = { showGestureTutorialReplay = true }
+                    )
                 }
             }
         }
@@ -296,6 +308,11 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showGestureTutorialReplay) {
+        GestureTutorialOverlay(onDismiss = { showGestureTutorialReplay = false })
+    }
     }
 }
 

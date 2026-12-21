@@ -30,6 +30,7 @@ class SettingsDataStore @Inject constructor(
 ) {
     private object Keys {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val GESTURE_TUTORIAL_COMPLETED = booleanPreferencesKey("gesture_tutorial_completed")
         val ACCEPTED_PRIVACY_POLICY_VERSION = intPreferencesKey("accepted_privacy_policy_version")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
@@ -70,6 +71,7 @@ class SettingsDataStore @Inject constructor(
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
+    val gestureTutorialCompleted: Flow<Boolean> = context.dataStore.data.map { it[Keys.GESTURE_TUTORIAL_COMPLETED] ?: false }
     val acceptedPrivacyPolicyVersion: Flow<Int> = context.dataStore.data.map { it[Keys.ACCEPTED_PRIVACY_POLICY_VERSION] ?: 0 }
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
         runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name) }.getOrDefault(ThemeMode.DARK)
@@ -120,6 +122,9 @@ class SettingsDataStore @Inject constructor(
     val recentStreams: Flow<List<SavedStream>> = context.dataStore.data.map { decodeStreams(it[Keys.RECENT_STREAMS]) }
 
     suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    suspend fun setGestureTutorialCompleted(completed: Boolean) = context.dataStore.edit {
+        it[Keys.GESTURE_TUTORIAL_COMPLETED] = completed
+    }
     suspend fun setAcceptedPrivacyPolicyVersion(version: Int) = context.dataStore.edit {
         it[Keys.ACCEPTED_PRIVACY_POLICY_VERSION] = version
     }

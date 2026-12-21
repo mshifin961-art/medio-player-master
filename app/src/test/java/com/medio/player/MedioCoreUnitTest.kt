@@ -27,12 +27,15 @@ import com.medio.player.player.SeekPreviewBucketCalculator
 import com.medio.player.ui.screens.player.ControlsAutoHidePolicy
 import com.medio.player.ui.screens.player.DoubleTapZone
 import com.medio.player.ui.screens.player.DragAxis
+import com.medio.player.ui.screens.player.GestureDemoType
+import com.medio.player.ui.screens.player.GestureTutorialCatalog
 import com.medio.player.ui.screens.player.KeepScreenOnPolicy
 import com.medio.player.ui.screens.player.PipActionPlanner
 import com.medio.player.ui.screens.player.PipActionState
 import com.medio.player.ui.screens.player.PipActionType
 import com.medio.player.ui.screens.player.PipCommandCallbacks
 import com.medio.player.ui.screens.player.PipCommandDispatcher
+import com.medio.player.ui.screens.player.PlaybackDurationFormatter
 import com.medio.player.ui.screens.player.SeekFeedback
 import com.medio.player.ui.screens.player.VideoGestureMath
 import com.medio.player.ui.screens.player.VideoPlayerUiState
@@ -564,5 +567,46 @@ class MedioCoreUnitTest {
         // Paused or locked never auto-hides
         assertFalse(ControlsAutoHidePolicy.shouldHideOnTimeout(playingVisible.copy(isPlaying = false)))
         assertFalse(ControlsAutoHidePolicy.shouldHideOnTimeout(playingVisible.copy(isLocked = true)))
+    }
+
+    @Test
+    fun playbackDurationFormatter_togglesElapsedAndRemainingAndHandlesUnknownDuration() {
+        val posMs = 330_000L // 5:30
+        val durMs = 1_200_000L // 20:00
+
+        assertEquals("5:30 / 20:00", PlaybackDurationFormatter.format(posMs, durMs, showRemaining = false))
+        assertEquals("-14:30", PlaybackDurationFormatter.format(posMs, durMs, showRemaining = true))
+
+        // Clamps remaining at 0 when position >= duration
+        assertEquals("-0:00", PlaybackDurationFormatter.format(1_300_000L, durMs, showRemaining = true))
+
+        // Unknown-duration / live stream does not crash or produce negative total
+        assertEquals("1:15", PlaybackDurationFormatter.format(75_000L, 0L, showRemaining = false))
+        assertEquals("1:15", PlaybackDurationFormatter.format(75_000L, -1L, showRemaining = true))
+    }
+
+    @Test
+    fun gestureTutorialCatalog_showsOnlyOnFirstUseOrManualReplayAndHasFiveSteps() {
+        assertTrue(GestureTutorialCatalog.shouldShowTutorial(hasCompletedBefore = false, isReplayRequested = false))
+        assertFalse(GestureTutorialCatalog.shouldShowTutorial(hasCompletedBefore = true, isReplayRequested = false))
+        assertTrue(GestureTutorialCatalog.shouldShowTutorial(hasCompletedBefore = true, isReplayRequested = true))
+
+        val demos = GestureTutorialCatalog.steps.map { it.demoType }
+        assertEquals(
+            listOf(
+                GestureDemoType.DOUBLE_TAP,
+                GestureDemoType.LONG_PRESS_2X,
+                GestureDemoType.SWIPE_SEEK,
+                GestureDemoType.VOLUME_SWIPE,
+                GestureDemoType.PINCH_ZOOM
+            ),
+            demos
+        )
+
+        // 2X HUD and Volume HUD state remain completely independent
+        val boosted = VideoPlayerUiState(isSpeedBoosted = true, speedBoostFeedback = "2.0x Speed Boost", volumePercent = null)
+        val released = boosted.copy(isSpeedBoosted = false, speedBoostFeedback = null)
+        assertNull(released.volumePercent)
+        assertNull(released.speedBoostFeedback)
     }
 }

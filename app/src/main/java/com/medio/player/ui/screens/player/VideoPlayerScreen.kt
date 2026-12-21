@@ -174,6 +174,7 @@ fun VideoPlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showRemainingTime by remember(mediaUri) { mutableStateOf(false) }
     val isTimelineActive = isScrubbing || isSliderPressed || isSliderDragged
 
     val castManager = remember {
@@ -702,36 +703,52 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Volume / Brightness / SpeedBoost Overlay
-        val statusHudVisible = state.speedBoostFeedback != null || state.brightnessPercent != null || state.volumePercent != null
+        // 1) Independent 2X Speed Boost HUD (never shares animation or icon state with Volume/Brightness)
         AnimatedVisibility(
-            visible = statusHudVisible,
+            visible = state.isSpeedBoosted && state.speedBoostFeedback != null,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            val volPct = state.volumePercent
-            val brightPct = state.brightnessPercent
-            val speedText = state.speedBoostFeedback
-            val hudIcon = when {
-                speedText != null -> Icons.Rounded.FastForward
-                brightPct != null -> Icons.Rounded.BrightnessHigh
-                volPct != null && volPct <= 0 -> Icons.AutoMirrored.Rounded.VolumeOff
-                volPct != null && volPct < 50 -> Icons.AutoMirrored.Rounded.VolumeDown
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.80f))
+                    .border(1.dp, colors.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = "2x Speed",
+                    tint = colors.primaryAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = state.speedBoostFeedback ?: "2.0x Speed Boost",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+
+        // 2) Independent Volume HUD (retains last value during fadeOut so icon/label never flicker)
+        var lastVolumePercent by remember { mutableStateOf(0) }
+        state.volumePercent?.let { lastVolumePercent = it }
+        AnimatedVisibility(
+            visible = state.volumePercent != null && !state.isSpeedBoosted,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            val volPct = lastVolumePercent.coerceIn(0, 100)
+            val volIcon = when {
+                volPct <= 0 -> Icons.AutoMirrored.Rounded.VolumeOff
+                volPct < 50 -> Icons.AutoMirrored.Rounded.VolumeDown
                 else -> Icons.AutoMirrored.Rounded.VolumeUp
             }
-            val hudLabel = when {
-                speedText != null -> speedText
-                brightPct != null -> "Brightness $brightPct%"
-                volPct != null && volPct <= 0 -> "Muted (0%)"
-                volPct != null -> "Volume $volPct%"
-                else -> ""
-            }
-            val barFraction = when {
-                brightPct != null -> (brightPct / 100f).coerceIn(0f, 1f)
-                volPct != null -> (volPct / 100f).coerceIn(0f, 1f)
-                else -> null
-            }
+            val volLabel = if (volPct <= 0) "Muted (0%)" else "Volume $volPct%"
 
             Column(
                 modifier = Modifier
@@ -742,31 +759,75 @@ fun VideoPlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(hudIcon, contentDescription = null, tint = colors.primaryAccent, modifier = Modifier.size(22.dp))
+                    Icon(volIcon, contentDescription = null, tint = colors.primaryAccent, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = hudLabel,
+                        text = volLabel,
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
-                if (barFraction != null) {
-                    Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(136.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
                     Box(
                         modifier = Modifier
-                            .width(136.dp)
+                            .fillMaxWidth(volPct / 100f)
                             .height(4.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.22f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(barFraction)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(colors.primaryAccent)
-                        )
-                    }
+                            .background(colors.primaryAccent)
+                    )
+                }
+            }
+        }
+
+        // 3) Independent Brightness HUD
+        var lastBrightnessPercent by remember { mutableStateOf(50) }
+        state.brightnessPercent?.let { lastBrightnessPercent = it }
+        AnimatedVisibility(
+            visible = state.brightnessPercent != null && !state.isSpeedBoosted,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            val brightPct = lastBrightnessPercent.coerceIn(0, 100)
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.80f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.BrightnessHigh, contentDescription = null, tint = colors.primaryAccent, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Brightness $brightPct%",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(136.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(brightPct / 100f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.primaryAccent)
+                    )
                 }
             }
         }
@@ -980,9 +1041,17 @@ fun VideoPlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${FormatUtils.formatDuration(displayedPos)} / ${FormatUtils.formatDuration(activeDuration)}",
+                                    text = PlaybackDurationFormatter.format(
+                                        positionMs = displayedPos,
+                                        durationMs = activeDuration,
+                                        showRemaining = showRemainingTime
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showRemainingTime = !showRemainingTime }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
                                 Spacer(Modifier.weight(1f))
                                 IconButton(onClick = { viewModel.cycleRepeatMode() }) {
@@ -1094,6 +1163,12 @@ fun VideoPlayerScreen(
                     }
                 }
             }
+        }
+
+        if (state.showGestureTutorial && !isInPipMode) {
+            GestureTutorialOverlay(
+                onDismiss = { viewModel.dismissGestureTutorial() }
+            )
         }
     }
 
